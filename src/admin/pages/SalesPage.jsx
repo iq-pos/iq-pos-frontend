@@ -534,6 +534,8 @@ export default function SalesPage() {
                   if (orderType === 'DineIn') {
                     tableCustomer = ord.table_name || 'Dine-In';
                     if (ord.floor_name) tableCustomer += ` (${ord.floor_name})`;
+                  } else if (orderType === 'Delivery') {
+                    tableCustomer = ord.customer_name || 'Delivery Customer';
                   } else if (ord.customer_name) {
                     tableCustomer = ord.customer_name;
                   }
@@ -567,7 +569,11 @@ export default function SalesPage() {
                       <td style={{ fontWeight: 600, color: '#111827' }}>{tableCustomer}</td>
                       <td>
                         <span className="sales-type-badge">
-                          {orderType === 'DineIn' ? 'DINE-IN' : 'TAKEAWAY'}
+                          {orderType === 'DineIn'
+                            ? 'DINE-IN'
+                            : orderType === 'Delivery'
+                              ? 'DELIVERY'
+                              : 'TAKEAWAY'}
                         </span>
                       </td>
                       <td>
@@ -1042,6 +1048,9 @@ function SaleDrawerContent({ order }) {
     locationDesc = 'Dine-In';
     if (order.floor_name) locationDesc += ` · ${order.floor_name}`;
     if (order.table_name) locationDesc += ` · ${order.table_name}`;
+  } else if (orderType === 'Delivery') {
+    locationDesc = 'Food Delivery';
+    if (order.delivery_partner_name) locationDesc += ` · Rider: ${order.delivery_partner_name}`;
   }
 
   const items = order.items || [];
@@ -1063,7 +1072,8 @@ function SaleDrawerContent({ order }) {
         ? order.tax_breakdown
         : [];
   const hasDetailedTax =
-    origTaxBk.length > 0 && (origTaxBk.length > 1 || origTaxBk.some((t) => !t.is_default));
+    origTaxBk.length > 0 &&
+    (origTaxBk.length > 1 || origTaxBk.some((t) => !t.is_default || t.tax_source === 'product_wise'));
 
   const coupons =
     Array.isArray(order.applied_coupons) && order.applied_coupons.length > 0
@@ -1102,6 +1112,21 @@ function SaleDrawerContent({ order }) {
             </span>
           )}
         </div>
+        {orderType === 'Delivery' && (
+          <div className="drawer-meta-row" style={{ fontSize: 12, color: '#334155', marginTop: 4, flexWrap: 'wrap', gap: 6 }}>
+            {order.delivery_address && (
+              <span>
+                Address: <strong>{order.delivery_address}</strong>
+              </span>
+            )}
+            {order.delivery_partner_name && (
+              <span>
+                Partner: <strong>{order.delivery_partner_name}</strong>
+                {order.delivery_partner_phone ? ` (${order.delivery_partner_phone})` : ''}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="drawer-section-title">Items ({items.length})</div>
@@ -1163,6 +1188,12 @@ function SaleDrawerContent({ order }) {
           <span>Subtotal</span>
           <span className="val">{formatMoney(subtotal)}</span>
         </div>
+        {orderType === 'Delivery' && parseFloat(order.delivery_fee) > 0 && (
+          <div className="breakdown-row">
+            <span>Delivery Fee</span>
+            <span className="val">+ {formatMoney(parseFloat(order.delivery_fee) || 0)}</span>
+          </div>
+        )}
         {normalDiscount > 0 && (
           <div className="breakdown-row discount-row">
             <span>Discount</span>
@@ -1182,7 +1213,11 @@ function SaleDrawerContent({ order }) {
               <div key={i} className="breakdown-row">
                 <span>
                   {t.name || 'Tax'}
-                  {Number(t.percentage) > 0 ? ` (${parseFloat(Number(t.percentage).toFixed(4))}%)` : ''}
+                  {Number(t.percentage) > 0
+                    ? ` (${parseFloat(Number(t.percentage).toFixed(4))}%)`
+                    : t.tax_source === 'product_wise'
+                      ? ' (0% Exempt)'
+                      : ''}
                 </span>
                 <span className="val">+ {formatMoney(t.tax_amount)}</span>
               </div>

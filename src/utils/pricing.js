@@ -67,35 +67,11 @@ export function computeRoundOff(amount, { enabled = false, type = 'Round Up', va
   };
 }
 
-/**
- * Computes exact cart totals matching POS Dine-In and QuickSale order pricing:
- * 1. Items subtotal = sum(item.quantity * item.unitPrice)
- * 2. Tax amount = round2(taxableSubtotal * (taxPercentage / 100))
- * 3. Original amount = round2(subtotal + taxAmount)
- * 4. Round-off adjustment = computeRoundOff(originalAmount, roundOffOptions)
- * 5. Payable amount = originalAmount + roundOffAmount
- *
- * @param {Array} cart - Array of cart items with { quantity, unitPrice, total }
- * @param {Object} [config]
- * @param {number} [config.taxPercentage=5.0]
- * @param {Object} [config.roundOff]
- * @param {boolean} [config.roundOff.enabled=false]
- * @param {string} [config.roundOff.type='Round Up']
- * @param {number|string} [config.roundOff.value=0.05]
- */
-export function calculateCartTotals(
-  cart = [],
-  { taxPercentage = 5.0, activeTaxGroup = null, roundOff = {} } = {}
-) {
-  const subtotal = round2(
-    cart.reduce((sum, item) => {
-      const lineTotal = item.total !== undefined
-        ? parseFloat(item.total)
-        : ((parseFloat(item.unitPrice) || 0) * (parseInt(item.quantity, 10) || 1));
-      return sum + (Number.isFinite(lineTotal) ? lineTotal : 0);
-    }, 0)
-  );
+function toBool(v) {
+  return v === true || v === 1 || v === '1' || v === 'true';
+}
 
+function resolveGlobalComponents(taxPercentage, activeTaxGroup) {
   const tPct = round2(Math.max(0, parseFloat(taxPercentage) || 0));
   const rawGroupTaxes =
     activeTaxGroup && Array.isArray(activeTaxGroup.taxes) && activeTaxGroup.taxes.length > 0
@@ -115,29 +91,198 @@ export function calculateCartTotals(
       const key = tid !== null ? `id:${tid}` : `name:${tName.toLowerCase()}:${pct}`;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
-      compList.push({ tax_id: tid, name: tName, percentage: pct, is_default: false });
+      compList.push({ tax_id: tid, name: tName, percentage: pct, is_default: false, tax_source: 'global' });
     }
   } else if (tPct > 0) {
-    compList.push({ tax_id: null, name: 'Tax', percentage: tPct, is_default: true });
+    compList.push({ tax_id: null, name: 'Tax', percentage: tPct, is_default: true, tax_source: 'global' });
+  }
+  return { compList, tPct, rawGroupTaxes };
+}
+
+function resolveProductWiseComponents(item, availableTaxes = [], availableTaxGroups = []) {
+  const rawType = String(item?.product_tax_type || '').trim();
+  const tid = item?.product_tax_id != null && Number(item.product_tax_id) > 0 ? parseInt(item.product_tax_id, 10) : null;
+  const gid =
+    item?.product_tax_group_id != null && Number(item.product_tax_group_id) > 0
+      ? parseInt(item.product_tax_group_id, 10)
+      : null;
+  const ptType = rawType || (gid ? 'tax_group' : tid ? 'tax' : 'custom');
+
+  if (ptType === 'tax_group' && gid) {
+    const grp = (availableTaxGroups || []).find((g) => Number(g?.id) === gid);
+    const grpTaxes = Array.isArray(grp?.taxes) ? grp.taxes : [];
+    const active = grpTaxes.filter(
+      (t) => t && String(t.status || 'Active').trim().toLowerCase() !== 'inactive',
+    );
+    if (active.length > 0) {
+      return active.map((t) => ({
+        tax_id: Number(t.tax_id ?? t.id) > 0 ? parseInt(t.tax_id ?? t.id, 10) : null,
+        name: String(t.name || grp?.name || 'Tax').trim() || 'Tax',
+        percentage: round2(Math.max(0, parseFloat(t.percentage) || 0)),
+        is_default: false,
+        tax_source: 'product_wise',
+        product_tax_type: 'tax_group',
+      }));
+    }
   }
 
+  if (ptType === 'tax' && tid) {
+    const tx = (availableTaxes || []).find((t) => Number(t?.id) === tid);
+    const pct = round2(Math.max(0, parseFloat(tx?.percentage ?? item?.product_tax_percentage) || 0));
+    return [
+      {
+        tax_id: tid,
+        name: String(tx?.name || item?.product_tax_name || 'Tax').trim() || 'Tax',
+        percentage: pct,
+        is_default: false,
+        tax_source: 'product_wise',
+        product_tax_type: 'tax',
+      },
+    ];
+  }
+
+  const customPct = round2(Math.max(0, parseFloat(item?.product_tax_percentage) || 0));
+  const fallbackName = customPct === 0 ? 'Exempt' : 'Product Tax';
+  const customName = String(item?.product_tax_name || '').trim() || fallbackName;
+  return [
+    {
+      tax_id: null,
+      name: customName,
+      percentage: customPct,
+      is_default: false,
+      tax_source: 'product_wise',
+      product_tax_type: 'custom',
+    },
+  ];
+}
+
+function compMergeKey(comp) {
+  const prefix = comp.tax_source === 'product_wise' ? 'pw:' : '';
+  if (comp.tax_id != null && comp.tax_id > 0) return `${prefix}id:${comp.tax_id}`;
+  return `${prefix}name:${String(comp.name || 'Tax').trim().toLowerCase()}:${comp.percentage}`;
+}
+
+export function formatProductItemTaxLabel(item, availableTaxes = [], availableTaxGroups = []) {
+  if (!toBool(item?.product_tax_enabled)) return '';
+  const comps = resolveProductWiseComponents(item, availableTaxes, availableTaxGroups);
+  if (!comps.length) return '';
+  if (comps.length === 1 && comps[0].percentage === 0) {
+    return comps[0].name && comps[0].name.toLowerCase() !== 'exempt'
+      ? `${comps[0].name} (0% Exempt)`
+      : '0% Exempt';
+  }
+  if (comps.length === 1) {
+    return `${comps[0].name} (${parseFloat(Number(comps[0].percentage).toFixed(4))}%)`;
+  }
+  const sumPct = comps.reduce((s, c) => s + Number(c.percentage || 0), 0);
+  const baseName = String(item?.product_tax_name || '').trim() || 'Tax Group';
+  return `${baseName} (${parseFloat(Number(sumPct).toFixed(4))}%)`;
+}
+
+/**
+ * Computes exact cart totals matching POS Dine-In and QuickSale order pricing:
+ * 1. Items subtotal = sum(item.quantity * item.unitPrice)
+ * 2. Supports uniform Tax Group / Overall Tax (Configs 1 & 2) AND mixed Product-Based Tax (Configs 3 & 4)
+ * 3. Original amount = round2(subtotal + taxAmount)
+ * 4. Round-off adjustment = computeRoundOff(originalAmount, roundOffOptions)
+ * 5. Payable amount = originalAmount + roundOffAmount
+ */
+export function calculateCartTotals(
+  cart = [],
+  {
+    taxPercentage = 5.0,
+    activeTaxGroup = null,
+    roundOff = {},
+    productBasedTaxEnabled = false,
+    availableTaxes = [],
+    availableTaxGroups = [],
+    extraFee = 0,
+  } = {},
+) {
+  const subtotal = round2(
+    cart.reduce((sum, item) => {
+      const lineTotal =
+        item.total !== undefined
+          ? parseFloat(item.total)
+          : (parseFloat(item.unitPrice) || 0) * (parseInt(item.quantity, 10) || 1);
+      return sum + (Number.isFinite(lineTotal) ? lineTotal : 0);
+    }, 0),
+  );
+
+  const { compList, tPct, rawGroupTaxes } = resolveGlobalComponents(taxPercentage, activeTaxGroup);
+  const prodTaxActive = toBool(productBasedTaxEnabled);
+  const anyProdTaxItem = prodTaxActive && cart.some((it) => toBool(it?.product_tax_enabled));
+
   let taxAmountPaise = 0;
-  const taxBreakdown = [];
-  for (const comp of compList) {
-    const compTaxAmt = cart.length === 0 ? 0.0 : round2(subtotal * (comp.percentage / 100));
-    taxAmountPaise += Math.round(compTaxAmt * 100);
-    taxBreakdown.push({
-      tax_id: comp.tax_id,
-      name: comp.name,
-      percentage: comp.percentage,
-      taxable_amount: subtotal,
-      tax_amount: compTaxAmt,
-      ...(comp.is_default ? { is_default: true } : {}),
-    });
+  let taxBreakdown = [];
+  let effectiveTaxPct = rawGroupTaxes ? round2(compList.reduce((s, c) => s + c.percentage, 0)) : tPct;
+
+  if (!anyProdTaxItem) {
+    for (const comp of compList) {
+      const compTaxAmt = cart.length === 0 ? 0.0 : round2(subtotal * (comp.percentage / 100));
+      taxAmountPaise += Math.round(compTaxAmt * 100);
+      taxBreakdown.push({
+        tax_id: comp.tax_id,
+        name: comp.name,
+        percentage: comp.percentage,
+        taxable_amount: subtotal,
+        tax_amount: compTaxAmt,
+        ...(comp.is_default ? { is_default: true } : {}),
+      });
+    }
+  } else {
+    const mergedMap = new Map();
+    for (const item of cart) {
+      const rawLine =
+        item.total !== undefined
+          ? parseFloat(item.total)
+          : (parseFloat(item.unitPrice) || 0) * (parseInt(item.quantity, 10) || 1);
+      const lineCents = Math.max(0, Math.round((Number.isFinite(rawLine) ? rawLine : 0) * 100));
+      if (lineCents <= 0 && !toBool(item?.product_tax_enabled)) continue;
+      const itemComps = toBool(item?.product_tax_enabled)
+        ? resolveProductWiseComponents(item, availableTaxes, availableTaxGroups)
+        : compList;
+      for (const comp of itemComps) {
+        const key = compMergeKey(comp);
+        if (!mergedMap.has(key)) {
+          mergedMap.set(key, {
+            tax_id: comp.tax_id,
+            name: comp.name,
+            percentage: comp.percentage,
+            taxable_cents: 0,
+            is_default: Boolean(comp.is_default),
+            tax_source: comp.tax_source,
+            ...(comp.product_tax_type ? { product_tax_type: comp.product_tax_type } : {}),
+          });
+        }
+        const entry = mergedMap.get(key);
+        entry.taxable_cents += lineCents;
+      }
+    }
+
+    for (const entry of mergedMap.values()) {
+      const taxableAmt = round2(entry.taxable_cents / 100);
+      const compTaxAmt = round2(taxableAmt * (entry.percentage / 100));
+      taxAmountPaise += Math.round(compTaxAmt * 100);
+      taxBreakdown.push({
+        tax_id: entry.tax_id,
+        name: entry.name,
+        percentage: entry.percentage,
+        taxable_amount: taxableAmt,
+        tax_amount: compTaxAmt,
+        ...(entry.is_default ? { is_default: true } : {}),
+        tax_source: entry.tax_source,
+        ...(entry.product_tax_type ? { product_tax_type: entry.product_tax_type } : {}),
+      });
+    }
+
+    const totalTaxAmtTmp = round2(taxAmountPaise / 100);
+    effectiveTaxPct = subtotal > 0 ? round2((totalTaxAmtTmp / subtotal) * 100) : 0.0;
   }
 
   const taxAmount = cart.length === 0 ? 0.0 : round2(taxAmountPaise / 100);
-  const originalAmount = round2(subtotal + taxAmount);
+  const parsedExtraFee = cart.length === 0 ? 0.0 : round2(Math.max(0, parseFloat(extraFee) || 0));
+  const originalAmount = round2(subtotal + taxAmount + parsedExtraFee);
 
   const ro = computeRoundOff(originalAmount, {
     enabled: roundOff.enabled,
@@ -145,17 +290,23 @@ export function calculateCartTotals(
     value: roundOff.value || 0.05,
   });
 
-  const effectiveTaxPct = rawGroupTaxes
-    ? round2(compList.reduce((s, c) => s + c.percentage, 0))
-    : tPct;
+  const taxGroupName = anyProdTaxItem
+    ? rawGroupTaxes
+      ? `${activeTaxGroup.name} + Product Tax`
+      : 'Product & Store Tax'
+    : rawGroupTaxes
+      ? activeTaxGroup.name || null
+      : null;
 
   return {
     subtotal,
-    taxGroupId: rawGroupTaxes ? (activeTaxGroup.id ?? null) : null,
-    taxGroupName: rawGroupTaxes ? (activeTaxGroup.name || null) : null,
+    taxGroupId: rawGroupTaxes ? activeTaxGroup.id ?? null : null,
+    taxGroupName,
     taxPercentage: effectiveTaxPct,
     taxAmount,
     taxBreakdown,
+    hasProductWiseTax: anyProdTaxItem,
+    productBasedTaxEnabled: prodTaxActive,
     originalAmount: ro.originalAmount,
     roundOffAmount: ro.roundOffAmount,
     payableAmount: ro.payableAmount,

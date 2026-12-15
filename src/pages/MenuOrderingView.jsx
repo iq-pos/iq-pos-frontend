@@ -27,6 +27,7 @@ export default function MenuOrderingView({
   onUpdateCartQty,
   onOpenModifierModal,
   onOpenComboModal,
+  onOpenVariationModal,
   onViewActiveOrder,
   cartCount = 0,
   cartTotal = 0,
@@ -341,6 +342,7 @@ export default function MenuOrderingView({
                   onUpdateCartQty={onUpdateCartQty}
                   onOpenModifierModal={onOpenModifierModal}
                   onOpenComboModal={onOpenComboModal}
+                  onOpenVariationModal={onOpenVariationModal}
                 />
               ))}
             </div>
@@ -359,6 +361,7 @@ export default function MenuOrderingView({
           onUpdateCartQty={onUpdateCartQty}
           onOpenModifierModal={onOpenModifierModal}
           onOpenComboModal={onOpenComboModal}
+          onOpenVariationModal={onOpenVariationModal}
           observerTargetRef={observerTargetRef}
           layout={productLayout}
         />

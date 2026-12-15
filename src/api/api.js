@@ -421,6 +421,7 @@ export async function fetchActiveTableOrder(tableId, businessId = null, location
 export async function fetchCategories(businessId = null, locationId = null) {
   const params = new URLSearchParams();
   params.set('status', 'Active');
+  params.set('all', 'true');
   const { effectiveBiz, effectiveLoc } = appendContextParams(params, businessId, locationId);
   return apiRequest(`/api/categories?${params.toString()}`, {
     businessId: effectiveBiz,
@@ -609,6 +610,57 @@ export async function fetchCustomerOrders({ limit = 10, cursor = null, search = 
   const storedToken = token || (typeof localStorage !== 'undefined' ? localStorage.getItem('smart_ordering_token') : '');
 
   return apiRequest(`/api/customer/orders?${params.toString()}`, {
+    businessId: effectiveBiz,
+    locationId: effectiveLoc,
+    headers: {
+      ...(storedToken ? { Authorization: `Bearer ${storedToken}` } : {}),
+    },
+  });
+}
+
+// ── Food Delivery Public APIs (HTTP only, no Socket.IO) ──────────────────────
+
+export async function fetchDeliveryConfig(businessId = null, locationId = null) {
+  const params = new URLSearchParams();
+  const { effectiveBiz, effectiveLoc } = appendContextParams(params, businessId, locationId);
+  const qs = params.toString();
+  return apiRequest(`/api/delivery/config${qs ? `?${qs}` : ''}`, {
+    businessId: effectiveBiz,
+    locationId: effectiveLoc,
+  });
+}
+
+export async function placeDeliveryOrder(payload, token = '') {
+  const storedBiz = getStoredBusinessId();
+  const effectiveBiz = payload.business_id || payload.businessId || storedBiz;
+  const effectiveLoc = normalizePositiveIntId(payload.location_id ?? payload.locationId) || getStoredLocationId();
+  const mergedPayload = {
+    ...payload,
+    ...(effectiveBiz ? { business_id: effectiveBiz } : {}),
+    ...(effectiveLoc ? { location_id: Number(effectiveLoc) } : {}),
+  };
+
+  return apiRequest('/api/delivery/orders', {
+    method: 'POST',
+    businessId: effectiveBiz,
+    locationId: effectiveLoc,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(effectiveBiz ? { 'x-business-id': effectiveBiz } : {}),
+      ...(effectiveLoc ? { 'x-location-id': effectiveLoc } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(mergedPayload),
+  });
+}
+
+export async function fetchMyDeliveryOrders({ businessId = null, locationId = null } = {}, token = '') {
+  const params = new URLSearchParams();
+  const { effectiveBiz, effectiveLoc } = appendContextParams(params, businessId, locationId);
+  const storedToken = token || (typeof localStorage !== 'undefined' ? localStorage.getItem('smart_ordering_token') : '');
+  const qs = params.toString();
+
+  return apiRequest(`/api/delivery/my-orders${qs ? `?${qs}` : ''}`, {
     businessId: effectiveBiz,
     locationId: effectiveLoc,
     headers: {

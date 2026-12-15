@@ -33,11 +33,15 @@ import TablesPage from './pages/TablesPage';
 import SmartOrderingQrPage from './pages/SmartOrderingQrPage';
 import SmartOrderingBannersPage from './pages/SmartOrderingBannersPage';
 import SmartOrderingConfigPage from './pages/SmartOrderingConfigPage';
+import DeliveryPartnersPage from './pages/DeliveryPartnersPage';
+import DeliveryConfigPage from './pages/DeliveryConfigPage';
 import CustomersPage from './pages/CustomersPage';
 import CustomerCreditsPage from './pages/CustomerCreditsPage';
 import CouponsPage from './pages/CouponsPage';
 import CategoriesPage from './pages/CategoriesPage';
 import ProductsPage from './pages/ProductsPage';
+import VariationsPage from './pages/VariationsPage';
+import VariationProductsPage from './pages/VariationProductsPage';
 import ModifiersPage from './pages/ModifiersPage';
 import ModifierSetsPage from './pages/ModifierSetsPage';
 import PrintersPage from './pages/PrintersPage';
@@ -245,6 +249,10 @@ export default function AdminPortalApp() {
         return <SmartOrderingBannersPage user={user} businessId={effectiveBizId} />;
       case 'smart-ordering-config':
         return <SmartOrderingConfigPage user={user} businessId={effectiveBizId} />;
+      case 'delivery-partners':
+        return <DeliveryPartnersPage user={user} businessId={effectiveBizId} />;
+      case 'delivery-config':
+        return <DeliveryConfigPage user={user} businessId={effectiveBizId} />;
       case 'customers':
         return (
           <CustomersPage
@@ -266,7 +274,11 @@ export default function AdminPortalApp() {
       case 'categories':
         return <CategoriesPage user={user} businessId={effectiveBizId} />;
       case 'products':
-        return <ProductsPage user={user} businessId={effectiveBizId} />;
+        return <ProductsPage user={user} businessId={effectiveBizId} onNavigate={navigateAdmin} />;
+      case 'variations':
+        return <VariationsPage user={user} businessId={effectiveBizId} />;
+      case 'variation-products':
+        return <VariationProductsPage user={user} businessId={effectiveBizId} onNavigate={navigateAdmin} />;
       case 'modifiers':
         return <ModifiersPage user={user} businessId={effectiveBizId} />;
       case 'modifier-sets':

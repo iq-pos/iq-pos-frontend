@@ -9,6 +9,7 @@ import {
   FiSearch,
   FiSliders,
   FiTrendingUp,
+  FiUserCheck,
 } from 'react-icons/fi';
 import { ADMIN_API_BASE, AdminApi, useAdminLocation } from '../adminApi';
 import { useAdminFeedback } from '../adminUi';
@@ -31,6 +32,8 @@ export default function SmartOrderingConfigPage({ businessId }) {
   const [color2, setColor2] = useState('#16a34a');
   const [productLayout, setProductLayout] = useState('layout_1');
   const [orderType, setOrderType] = useState(0);
+  const [guestLoginEnabled, setGuestLoginEnabled] = useState(true);
+  const [savingGuestLogin, setSavingGuestLogin] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
 
   const [recEnabled, setRecEnabled] = useState(false);
@@ -48,6 +51,7 @@ export default function SmartOrderingConfigPage({ businessId }) {
     setProductLayout(cfg.product_layout === 'layout_2' ? 'layout_2' : 'layout_1');
     const rawOrder = cfg.order_type !== undefined ? cfg.order_type : cfg.qr_order_type;
     setOrderType(Number(rawOrder) === 1 || String(rawOrder).toLowerCase() === 'static' ? 1 : 0);
+    setGuestLoginEnabled(cfg.guest_login_enabled !== false);
   };
 
   useEffect(() => {
@@ -87,6 +91,7 @@ export default function SmartOrderingConfigPage({ businessId }) {
           color_2: color2.trim() || '#16a34a',
           product_layout: productLayout,
           order_type: orderType,
+          guest_login_enabled: guestLoginEnabled,
         },
         writeLocationId ? { locationId: writeLocationId } : undefined
       );
@@ -308,6 +313,54 @@ export default function SmartOrderingConfigPage({ businessId }) {
                   </label>
                 </div>
               </div>
+
+              {/* Guest Login Setting (Business-Specific) */}
+              <div className="so-field-group" style={{ marginTop: 18, marginBottom: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <FiUserCheck color="#16a34a" />
+                      <span style={{ fontSize: 13.5, fontWeight: 800, color: '#0f172a' }}>
+                        Guest Login (Smart Ordering)
+                      </span>
+                      <span className={`adm-badge ${guestLoginEnabled ? 'adm-badge-green' : 'adm-badge-gray'}`}>
+                        {guestLoginEnabled ? 'Enabled' : 'Disabled'}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 12, color: '#64748b', marginTop: 4, lineHeight: 1.45 }}>
+                      Business-wide setting. When enabled, visitors see both <strong>Guest Login</strong> and{' '}
+                      <strong>Customer Login</strong>; when disabled, only Customer Login is displayed.
+                    </div>
+                  </div>
+                  <label className="adm-switch" style={{ flexShrink: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={guestLoginEnabled}
+                      disabled={savingGuestLogin}
+                      onChange={async (e) => {
+                        const next = e.target.checked;
+                        const prev = guestLoginEnabled;
+                        setGuestLoginEnabled(next);
+                        setSavingGuestLogin(true);
+                        try {
+                          const res = await AdminApi.post(`/api/smart-order/config${bizQuery}`, {
+                            business_id: businessId,
+                            guest_login_enabled: next,
+                          });
+                          if (res?.config) applyConfigValues(res.config);
+                          toast(`Guest Login ${next ? 'enabled' : 'disabled'} for this business.`, 'success');
+                        } catch (err) {
+                          setGuestLoginEnabled(prev);
+                          toast(err.message || 'Failed to update Guest Login setting.', 'error');
+                        } finally {
+                          setSavingGuestLogin(false);
+                        }
+                      }}
+                    />
+                    <span className="adm-switch-slider" />
+                  </label>
+                </div>
+              </div>
             </div>
 
             {/* Right: Mobile Live Preview */}
@@ -387,6 +440,7 @@ export default function SmartOrderingConfigPage({ businessId }) {
                 setColor2('#16a34a');
                 setProductLayout('layout_1');
                 setOrderType(0);
+                setGuestLoginEnabled(true);
                 toast('Reset to default values. Click "Save Configuration" to persist.');
               }}
             >

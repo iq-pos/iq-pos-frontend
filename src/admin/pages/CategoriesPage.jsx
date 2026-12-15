@@ -45,6 +45,7 @@ export default function CategoriesPage() {
   const [editingId, setEditingId] = useState(null);
   const [editingLocation, setEditingLocation] = useState(null);
   const [updateMaster, setUpdateMaster] = useState(false);
+  const [initialMasterJson, setInitialMasterJson] = useState('');
   const [locEditTarget, setLocEditTarget] = useState(null);
   const [form, setForm] = useState({
     name: '',
@@ -88,9 +89,12 @@ export default function CategoriesPage() {
     if (cat) {
       const eff = locationObj ? getEffectiveValuesForLocation(cat, locationObj.id) : cat;
       setEditingId(cat.id);
+      const initName = eff.name || cat.name || '';
+      const initDesc = eff.description ?? cat.description ?? '';
+      setInitialMasterJson(locationObj ? JSON.stringify({ name: initName.trim(), description: String(initDesc || '').trim() }) : '');
       setForm({
-        name: eff.name || cat.name || '',
-        description: eff.description ?? cat.description ?? '',
+        name: initName,
+        description: initDesc,
         status: eff.status === 'Inactive' ? 'Inactive' : 'Active',
         display_order: String(eff.display_order ?? 0),
         location_ids: Array.isArray(cat.location_ids)
@@ -103,6 +107,7 @@ export default function CategoriesPage() {
       });
     } else {
       setEditingId(null);
+      setInitialMasterJson('');
       setForm({
         name: '',
         description: '',
@@ -125,7 +130,11 @@ export default function CategoriesPage() {
   const handleSave = async (e) => {
     e?.preventDefault();
     setFormErr('');
-    const isMasterAllowed = !editingLocation || updateMaster;
+    const masterChanged = Boolean(
+      editingLocation &&
+        JSON.stringify({ name: form.name.trim(), description: form.description.trim() }) !== initialMasterJson
+    );
+    const isMasterAllowed = !editingLocation || updateMaster || masterChanged;
     if (isMasterAllowed && !form.name.trim()) return setFormErr('Category name is required.');
     if (!editingLocation && (!Array.isArray(form.location_ids) || form.location_ids.length === 0)) {
       return setFormErr('Select at least one business location.');
@@ -418,8 +427,15 @@ export default function CategoriesPage() {
                 className="adm-input"
                 placeholder="e.g. Fast Food, Beverages"
                 value={form.name}
-                disabled={Boolean(editingLocation) && !updateMaster}
-                onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setForm((p) => ({ ...p, name: val }));
+                  if (editingLocation) {
+                    setUpdateMaster(
+                      JSON.stringify({ name: val.trim(), description: form.description.trim() }) !== initialMasterJson
+                    );
+                  }
+                }}
                 required
               />
             </div>
@@ -433,8 +449,15 @@ export default function CategoriesPage() {
                 className="adm-input"
                 placeholder="Short description for staff"
                 value={form.description}
-                disabled={Boolean(editingLocation) && !updateMaster}
-                onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setForm((p) => ({ ...p, description: val }));
+                  if (editingLocation) {
+                    setUpdateMaster(
+                      JSON.stringify({ name: form.name.trim(), description: val.trim() }) !== initialMasterJson
+                    );
+                  }
+                }}
               />
             </div>
 

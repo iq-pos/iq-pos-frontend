@@ -18,17 +18,22 @@ export default function LoginView({
   landingImageUrl = '',
   logoUrl = '',
   isTakeaway = false,
+  isDelivery = false,
   tableNameDisplay = '',
   registerWithPassword = false,
+  guestLoginEnabled = true,
   initialPhone = '',
   initialPassword = '',
   registrationNotice = '',
   businessId = null,
   locationId = null,
   onLoginSuccess,
+  onGuestLogin,
   onGoToSignUp,
   onBackToLanding,
 }) {
+  const effectiveRequirePassword = isDelivery || registerWithPassword;
+  const effectiveGuestEnabled = isDelivery ? false : guestLoginEnabled;
   const [phone, setPhone] = useState(initialPhone);
   const [password, setPassword] = useState(initialPassword);
   const [showPassword, setShowPassword] = useState(false);
@@ -48,7 +53,7 @@ export default function LoginView({
       setErrorMessage('Please enter your phone number.');
       return;
     }
-    if (registerWithPassword && !password.trim()) {
+    if (effectiveRequirePassword && !password.trim()) {
       setErrorMessage('Please enter your password.');
       return;
     }
@@ -61,7 +66,8 @@ export default function LoginView({
 
       const payload = {
         phone: phone.trim(),
-        ...(registerWithPassword && password ? { password: password.trim() } : {}),
+        ...(effectiveRequirePassword && password ? { password: password.trim() } : {}),
+        ...(isDelivery ? { channel: 'delivery', require_password: true } : {}),
         ...(storedBiz ? { business_id: storedBiz } : {}),
         ...(storedLoc ? { location_id: Number(storedLoc) } : {}),
       };
@@ -235,7 +241,13 @@ export default function LoginView({
             }}
           >
             <HiOutlineShoppingBag size={13} />
-            <span>{isTakeaway ? 'Takeaway Smart Ordering' : (tableNameDisplay ? `Dine-In • ${tableNameDisplay}` : 'Dine-In Ordering')}</span>
+            <span>
+              {isDelivery
+                ? 'Food Delivery Ordering'
+                : isTakeaway
+                  ? 'Takeaway Smart Ordering'
+                  : (tableNameDisplay ? `Dine-In • ${tableNameDisplay}` : 'Dine-In Ordering')}
+            </span>
           </div>
 
           <h1
@@ -331,8 +343,8 @@ export default function LoginView({
             />
           </div>
 
-          {/* Password (only when Register with Password is enabled) */}
-          {registerWithPassword && (
+          {/* Password (when Register with Password is enabled or Food Delivery) */}
+          {effectiveRequirePassword && (
           <div className="form-group" style={{ marginBottom: '18px' }}>
             <label htmlFor="login-password" style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
               <HiOutlineLockClosed size={15} style={{ color: '#64748b' }} />
@@ -415,6 +427,42 @@ export default function LoginView({
             )}
           </button>
         </form>
+
+        {effectiveGuestEnabled && onGuestLogin && (
+          <div style={{ marginTop: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
+              <div style={{ flex: 1, height: '1px', background: '#e2e8f0' }} />
+              <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>or</span>
+              <div style={{ flex: 1, height: '1px', background: '#e2e8f0' }} />
+            </div>
+            <button
+              type="button"
+              onClick={onGuestLogin}
+              disabled={isLoading}
+              style={{
+                width: '100%',
+                padding: '13px 16px',
+                fontSize: '14.5px',
+                fontWeight: 800,
+                borderRadius: '12px',
+                background: '#f8fafc',
+                color: '#0f172a',
+                border: '1.5px solid #cbd5e1',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+              }}
+            >
+              <HiOutlineShoppingBag size={18} color="#059669" />
+              <span>Continue as Guest</span>
+            </button>
+            <p style={{ marginTop: '6px', marginBottom: 0, textAlign: 'center', fontSize: '11.5px', color: '#64748b' }}>
+              Browse the menu and place orders without registering.
+            </p>
+          </div>
+        )}
 
         {/* Divider / Link to Sign-Up */}
         <div style={{ marginTop: '20px', textAlign: 'center', borderTop: '1px solid #f1f5f9', paddingTop: '16px' }}>

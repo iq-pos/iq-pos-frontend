@@ -24,7 +24,7 @@ export default function CustomersPage({ businessId, onNavigate }) {
 
   const [requirePassword, setRequirePassword] = useState(false);
   const [enableDelivery, setEnableDelivery] = useState(false);
-  const [baseUrl, setBaseUrl] = useState('http://localhost:5173');
+  const [baseUrl, setBaseUrl] = useState('https://iq-smart-ordering.vercel.app');
   const [savingSettings, setSavingSettings] = useState(false);
   const [copiedSignup, setCopiedSignup] = useState(false);
 
@@ -36,7 +36,7 @@ export default function CustomersPage({ businessId, onNavigate }) {
   const [loading, setLoading] = useState(true);
   const limit = 20;
 
-  const signupUrl = `${(baseUrl || 'http://localhost:5173').replace(/\/+$/, '')}/?signup${
+  const signupUrl = `${(baseUrl || 'https://iq-smart-ordering.vercel.app').replace(/\/+$/, '')}/?signup${
     businessId ? `&business_id=${encodeURIComponent(businessId)}` : ''
   }`;
 
@@ -46,7 +46,7 @@ export default function CustomersPage({ businessId, onNavigate }) {
       const s = res.settings || {};
       setRequirePassword(s.register_with_password === 'true' || s.register_with_password === '1');
       setEnableDelivery(s.enable_delivery_module === 'true' || s.enable_delivery_module === '1');
-      setBaseUrl(s.smart_ordering_base_url || 'http://localhost:5173');
+      setBaseUrl(s.smart_ordering_base_url || 'https://iq-smart-ordering.vercel.app');
     } catch {
       // ignore
     }
@@ -55,7 +55,7 @@ export default function CustomersPage({ businessId, onNavigate }) {
   const persistSettings = async (nextPass, nextDelivery, nextBaseUrl) => {
     setSavingSettings(true);
     try {
-      const cleanBase = (nextBaseUrl || '').trim() || 'http://localhost:5173';
+      const cleanBase = (nextBaseUrl || '').trim() || 'https://iq-smart-ordering.vercel.app';
       await Promise.all([
         AdminApi.post('/api/settings', {
           setting_key: 'register_with_password',
@@ -251,7 +251,7 @@ export default function CustomersPage({ businessId, onNavigate }) {
                 </button>
               </div>
               <p className="adm-hint">
-                The customer Web App URL encoded into Table QR codes (e.g., http://localhost:5173).
+                The customer Web App URL encoded into Table QR codes (e.g., https://iq-smart-ordering.vercel.app).
               </p>
             </div>
 
@@ -364,6 +364,7 @@ export default function CustomersPage({ businessId, onNavigate }) {
                   <th>ID</th>
                   <th>Customer Name</th>
                   <th>Phone Number</th>
+                  <th>Profile Details</th>
                   <th>Credits Balance</th>
                   <th>Security</th>
                   <th>Registered Date</th>
@@ -394,6 +395,14 @@ export default function CustomersPage({ businessId, onNavigate }) {
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                           <FiPhone size={12} color="#15933e" /> {c.phone}
                         </span>
+                      </td>
+                      <td>
+                        <div style={{ fontSize: 12, color: '#475569', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          {c.email && <span>{c.email}</span>}
+                          {c.dob && <span>DOB: {String(c.dob).slice(0, 10)}</span>}
+                          {c.address && <span style={{ color: '#64748b' }}>{c.address}</span>}
+                          {!c.email && !c.dob && !c.address && <span style={{ color: '#94a3b8' }}>—</span>}
+                        </div>
                       </td>
                       <td>
                         <strong style={{ color: '#15933e' }}>₹{creditsVal.toFixed(2)}</strong>

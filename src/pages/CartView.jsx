@@ -16,6 +16,7 @@ import {
 import { FaTrashCan, FaMinus, FaPlus } from 'react-icons/fa6';
 import OrderCustomizationLines from '../components/OrderCustomizationLines';
 import { hasProductCustomizations } from '../utils/modifierSelection';
+import { formatProductItemTaxLabel } from '../utils/pricing';
 
 function RecommendedProductCard({ product, onAdd }) {
   const [imgSrc, setImgSrc] = useState(null);
@@ -172,10 +173,16 @@ export default function CartView({
   businessId = null,
   locationId = null,
   isTakeaway = false,
+  isDelivery = false,
+  deliveryFee = 0,
+  deliveryAddress = '',
+  onDeliveryAddressChange,
   useTakeawayPaymentFlow = false,
   tableNameDisplay = '',
   activeOrder,
   customer = null,
+  isGuest = false,
+  guestLoginEnabled = true,
   cart = [],
   cartSubtotal = 0,
   cartTaxAmt = 0,
@@ -188,6 +195,10 @@ export default function CartView({
   taxPercentage = 5,
   taxGroupName = null,
   cartTaxBreakdown = [],
+  productBasedTaxEnabled = false,
+  hasProductWiseTax = false,
+  availableTaxes = [],
+  availableTaxGroups = [],
   paymentMethods = [],
   selectedPaymentMethod = '',
   onSelectPaymentMethod,
@@ -204,6 +215,7 @@ export default function CartView({
   onAddToCart,
   onOpenModifierModal,
   onOpenComboModal,
+  onOpenVariationModal,
 }) {
   // Enforce independent page navigation: always open from top
   useEffect(() => {
@@ -214,7 +226,7 @@ export default function CartView({
   const [recProducts, setRecProducts] = useState(initialRecommendedProducts || []);
   const [recEnabled, setRecEnabled] = useState(initialRecommendedProductsEnabled || false);
   const [showTaxModal, setShowTaxModal] = useState(false);
-  const hasGroupTaxPopup = Boolean(taxGroupName && Array.isArray(cartTaxBreakdown) && cartTaxBreakdown.length > 0);
+  const hasGroupTaxPopup = Boolean((taxGroupName || hasProductWiseTax) && Array.isArray(cartTaxBreakdown) && cartTaxBreakdown.length > 0);
 
   // Dedicated Cart-only API call for Recommended Products (Top 5 from last 3 days)
   useEffect(() => {
@@ -243,32 +255,57 @@ export default function CartView({
     };
   }, [businessId, locationId]);
 
-  // Popup state for Takeaway payment method selection
+  // Guests and Food Delivery orders cannot redeem credits/points
+  const baseMethods = (isDelivery || (isGuest && !customer))
+    ? paymentMethods.filter((pm) => {
+        const txt = `${pm?.code || ''} ${pm?.name || ''}`.toLowerCase();
+        return !/customer.?credits?|customer.?points?/.test(txt) && !/^(credits?|points?)$/i.test(String(pm?.code || pm?.name || '').trim());
+      })
+    : paymentMethods;
+  const availablePaymentMethods = isDelivery && baseMethods.length === 0
+    ? [{ id: 'cod-default', name: 'Cash on Delivery', code: 'cash' }]
+    : baseMethods;
+
+  // Popup state for Takeaway / Delivery checkout payment method selection
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [selectedMethodInModal, setSelectedMethodInModal] = useState(selectedPaymentMethod || '');
+  const [deliveryAddrError, setDeliveryAddrError] = useState('');
 
-  // Keep modal selection synced when selectedPaymentMethod or paymentMethods change
+  // Keep modal selection synced when selectedPaymentMethod or availablePaymentMethods change
   useEffect(() => {
-    if (selectedPaymentMethod) {
+    const validCurrent = availablePaymentMethods.some((m) => m.name === selectedPaymentMethod);
+    if (selectedPaymentMethod && validCurrent) {
       setSelectedMethodInModal(selectedPaymentMethod);
-    } else if (paymentMethods && paymentMethods.length > 0) {
-      const defaultMethod = paymentMethods[0].name;
+    } else if (availablePaymentMethods.length > 0) {
+      const defaultMethod = availablePaymentMethods[0].name;
       setSelectedMethodInModal(defaultMethod);
       onSelectPaymentMethod?.(defaultMethod);
+    } else {
+      setSelectedMethodInModal('');
     }
-  }, [selectedPaymentMethod, paymentMethods]);
+  }, [selectedPaymentMethod, availablePaymentMethods]);
 
   const usesTakeawayPayment = isTakeaway || useTakeawayPaymentFlow;
+  const usesCheckoutModal = isDelivery || usesTakeawayPayment;
   const displayTotal = cartPayableAmt || cartGrandTotal;
 
   const handlePayButtonClick = () => {
-    if (!usesTakeawayPayment) {
+    setDeliveryAddrError('');
+    if (!usesCheckoutModal) {
       onPlaceOrder();
       return;
     }
-    if (!customer) {
+    if (isDelivery && !customer) {
+      onPlaceOrder();
+      return;
+    }
+    if (!isDelivery && !customer && !(isGuest && guestLoginEnabled)) {
       // Trigger login / register modal
       onPlaceOrder();
+      return;
+    }
+    if (isDelivery && !String(deliveryAddress || '').trim()) {
+      setDeliveryAddrError('Please enter your delivery address before placing the order.');
       return;
     }
     // Open payment selection popup
@@ -521,8 +558,8 @@ export default function CartView({
         </div>
       ) : (
         <>
-          {/* Takeaway / Static QR Instant Payment Info Pill */}
-          {usesTakeawayPayment && (
+          {/* Delivery / Takeaway / Static QR Info Pill */}
+          {usesCheckoutModal && (
             <div
               style={{
                 display: 'flex',
@@ -540,9 +577,11 @@ export default function CartView({
             >
               <HiOutlineShoppingBag size={18} color="#059669" />
               <span>
-                {isTakeaway
-                  ? 'Takeaway Order • Complete payment to send order directly to kitchen'
-                  : `${tableNameDisplay || 'Table Order'} • Complete payment to send order directly to kitchen`}
+                {isDelivery
+                  ? 'Food Delivery • Enter delivery address and place your order'
+                  : isTakeaway
+                    ? 'Takeaway Order • Complete payment to send order directly to kitchen'
+                    : `${tableNameDisplay || 'Table Order'} • Complete payment to send order directly to kitchen`}
               </span>
             </div>
           )}
@@ -605,10 +644,46 @@ export default function CartView({
                   <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', lineHeight: 1.3 }}>
                     {item.product_name}
                   </div>
+                  {item.variation_label ? (
+                    <div style={{ marginTop: '3px' }}>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          color: '#6b21a8',
+                          background: '#f3e8ff',
+                          border: '1px solid #d8b4fe',
+                          borderRadius: '999px',
+                          padding: '1px 8px',
+                        }}
+                      >
+                        {item.variation_label}
+                      </span>
+                    </div>
+                  ) : null}
                   <OrderCustomizationLines item={item} />
                   <div style={{ fontSize: '13px', fontWeight: 600, color: '#059669', marginTop: '3px' }}>
                     ₹{item.unitPrice.toFixed(2)} each
                   </div>
+                  {productBasedTaxEnabled && item.product_tax_enabled ? (
+                    <div style={{ marginTop: '4px' }}>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          color: '#0e7490',
+                          background: '#ecfeff',
+                          border: '1px solid #a5f3fc',
+                          borderRadius: '999px',
+                          padding: '1px 8px',
+                        }}
+                      >
+                        Product Tax: {formatProductItemTaxLabel(item, availableTaxes, availableTaxGroups)}
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
 
                 {/* Mild vertical divider line on left side of + and - buttons & price controls */}
@@ -817,6 +892,13 @@ export default function CartView({
                     onAdd={(prod) => {
                       if (prod.product_type === 'combo' && onOpenComboModal) {
                         onOpenComboModal(prod);
+                      } else if (
+                        prod.has_variations &&
+                        Array.isArray(prod.variations) &&
+                        prod.variations.length > 0 &&
+                        onOpenVariationModal
+                      ) {
+                        onOpenVariationModal(prod);
                       } else if (hasProductCustomizations(prod) && onOpenModifierModal) {
                         onOpenModifierModal(prod);
                       } else if (onAddToCart) {
@@ -885,7 +967,7 @@ export default function CartView({
                     onClick={(e) => e.stopPropagation()}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                      <strong style={{ fontSize: '15px', color: '#0f172a' }}>{taxGroupName} Breakdown</strong>
+                      <strong style={{ fontSize: '15px', color: '#0f172a' }}>{taxGroupName || 'Tax'} Breakdown</strong>
                       <button type="button" onClick={() => setShowTaxModal(false)} style={{ background: 'none', border: 'none', fontSize: '18px', cursor: 'pointer', color: '#64748b' }}>×</button>
                     </div>
                     <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '10px' }}>
@@ -893,7 +975,14 @@ export default function CartView({
                     </div>
                     {cartTaxBreakdown.map((t, idx) => (
                       <div key={idx} className="order-total-row" style={{ padding: '6px 0', borderBottom: '1px dashed #e2e8f0' }}>
-                        <span>{t.name || 'Tax'}{Number(t.percentage) > 0 ? ` (${parseFloat(Number(t.percentage).toFixed(4))}%)` : ''}</span>
+                        <span>
+                          {t.name || 'Tax'}
+                          {Number(t.percentage) > 0
+                            ? ` (${parseFloat(Number(t.percentage).toFixed(4))}%)`
+                            : t.tax_source === 'product_wise'
+                              ? ' (0% Exempt)'
+                              : ''}
+                        </span>
                         <strong>₹{Number(t.tax_amount || 0).toFixed(2)}</strong>
                       </div>
                     ))}
@@ -918,6 +1007,12 @@ export default function CartView({
                   </span>
                 </div>
               )}
+              {isDelivery && (
+                <div className="order-total-row">
+                  <span>Delivery Fee</span>
+                  <span>{Number(deliveryFee) > 0 ? `₹${Number(deliveryFee).toFixed(2)}` : 'Free'}</span>
+                </div>
+              )}
               <div className="order-total-row grand" style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid #e2e8f0' }}>
                 <span style={{ fontSize: '16px', fontWeight: 800 }}>Total to Pay</span>
                 <span style={{ fontSize: '18px', fontWeight: 800, color: '#059669' }}>₹{displayTotal.toFixed(2)}</span>
@@ -925,8 +1020,53 @@ export default function CartView({
             </div>
           </div>
 
-          {/* Dine-In Pay Later Notice (Only for Dynamic QR Table orders; Takeaway & Static QR select payment in popup) */}
-          {!usesTakeawayPayment && (
+          {/* Food Delivery Address Card */}
+          {isDelivery && (
+            <div
+              style={{
+                background: '#ffffff',
+                border: deliveryAddrError ? '1.5px solid #ef4444' : '1.5px solid #e2e8f0',
+                borderRadius: '16px',
+                padding: '16px 20px',
+                boxShadow: '0 2px 8px rgba(0, 0, 0, 0.04)',
+              }}
+            >
+              <label
+                htmlFor="delivery-address-input"
+                style={{ display: 'block', fontSize: '14px', fontWeight: 800, color: '#0f172a', marginBottom: '8px' }}
+              >
+                Delivery Address <span style={{ color: '#ef4444' }}>*</span>
+              </label>
+              <textarea
+                id="delivery-address-input"
+                rows={3}
+                placeholder="Enter full house / apartment number, street name & landmark..."
+                value={deliveryAddress}
+                onChange={(e) => {
+                  setDeliveryAddrError('');
+                  onDeliveryAddressChange?.(e.target.value);
+                }}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  border: '1.5px solid #cbd5e1',
+                  fontSize: '13.5px',
+                  outline: 'none',
+                  boxSizing: 'border-box',
+                  resize: 'vertical',
+                }}
+              />
+              {deliveryAddrError && (
+                <div style={{ color: '#dc2626', fontSize: '12.5px', fontWeight: 700, marginTop: '6px' }}>
+                  {deliveryAddrError}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Dine-In Pay Later Notice (Only for Dynamic QR Table orders; Takeaway, Static QR & Delivery select checkout option) */}
+          {!usesCheckoutModal && (
             <div
               style={{
                 background: '#f8fafc',
@@ -976,14 +1116,19 @@ export default function CartView({
           <button
             type="button"
             className="fixed-cart-action-btn animate-floating-bar"
-            disabled={cart.length === 0 || isPlacingOrder || (usesTakeawayPayment && paymentMethods.length === 0)}
+            disabled={cart.length === 0 || isPlacingOrder || (usesCheckoutModal && availablePaymentMethods.length === 0)}
             onClick={handlePayButtonClick}
-            title={usesTakeawayPayment ? 'Pay & Complete Order' : 'Place Table Order'}
+            title={isDelivery ? 'Place Delivery Order' : usesTakeawayPayment ? 'Pay & Complete Order' : 'Place Table Order'}
           >
             {isPlacingOrder ? (
               <>
                 <span className="spinner"></span>
-                <span>{usesTakeawayPayment ? 'Completing Payment…' : 'Sending Order to Kitchen…'}</span>
+                <span>{isDelivery ? 'Placing Delivery Order…' : usesTakeawayPayment ? 'Completing Payment…' : 'Sending Order to Kitchen…'}</span>
+              </>
+            ) : isDelivery ? (
+              <>
+                <HiOutlineShoppingBag size={20} />
+                <span>Place Order • ₹{displayTotal.toFixed(2)}</span>
               </>
             ) : usesTakeawayPayment ? (
               <>
@@ -1028,10 +1173,14 @@ export default function CartView({
             >
               <div>
                 <h3 className="modal-sheet-title" style={{ fontSize: '18px', fontWeight: 800, margin: 0, color: '#0f172a' }}>
-                  Select Payment Method
+                  {isDelivery ? 'Confirm Delivery Order' : 'Select Payment Method'}
                 </h3>
                 <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>
-                  {isTakeaway ? 'Takeaway Order · Self Pickup' : `${tableNameDisplay || 'Table Order'} · Instant Payment`}
+                  {isDelivery
+                    ? 'Food Delivery • Choose how you would like to pay'
+                    : isTakeaway
+                      ? 'Takeaway Order · Self Pickup'
+                      : `${tableNameDisplay || 'Table Order'} · Instant Payment`}
                 </span>
               </div>
               <button
@@ -1091,7 +1240,7 @@ export default function CartView({
                   Choose Payment Method: <span style={{ color: '#ef4444' }}>*</span>
                 </div>
 
-                {paymentMethods.length === 0 ? (
+                {availablePaymentMethods.length === 0 ? (
                   <div className="auth-alert error" style={{ fontSize: '13px' }}>
                     ⚠️ No payment methods are currently configured for this restaurant. Please contact staff.
                   </div>
@@ -1105,7 +1254,7 @@ export default function CartView({
                       marginTop: '4px',
                     }}
                   >
-                    {paymentMethods.map((pm) => {
+                    {availablePaymentMethods.map((pm) => {
                       const isSelected = selectedMethodInModal === pm.name;
                       return (
                         <div
@@ -1196,7 +1345,7 @@ export default function CartView({
               </button>
               <button
                 type="button"
-                disabled={isPlacingOrder || !selectedMethodInModal || paymentMethods.length === 0}
+                disabled={isPlacingOrder || !selectedMethodInModal || availablePaymentMethods.length === 0}
                 onClick={handleConfirmPayment}
                 style={{
                   flex: 2,
@@ -1211,8 +1360,8 @@ export default function CartView({
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: '8px',
-                  cursor: (isPlacingOrder || !selectedMethodInModal || paymentMethods.length === 0) ? 'not-allowed' : 'pointer',
-                  opacity: (isPlacingOrder || !selectedMethodInModal || paymentMethods.length === 0) ? 0.6 : 1,
+                  cursor: (isPlacingOrder || !selectedMethodInModal || availablePaymentMethods.length === 0) ? 'not-allowed' : 'pointer',
+                  opacity: (isPlacingOrder || !selectedMethodInModal || availablePaymentMethods.length === 0) ? 0.6 : 1,
                   boxShadow: '0 4px 14px rgba(16, 185, 129, 0.35)',
                   transition: 'all 0.15s ease',
                 }}
@@ -1223,7 +1372,7 @@ export default function CartView({
                     <span>Processing Payment…</span>
                   </>
                 ) : (
-                  <span>Confirm & Pay • ₹{displayTotal.toFixed(2)}</span>
+                  <span>{isDelivery ? 'Place Order' : 'Confirm & Pay'} • ₹{displayTotal.toFixed(2)}</span>
                 )}
               </button>
             </div>

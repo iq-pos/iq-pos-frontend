@@ -52,6 +52,7 @@ export default function ModifiersPage() {
   const [editingId, setEditingId] = useState(null);
   const [editingLoc, setEditingLoc] = useState(null);
   const [updateMaster, setUpdateMaster] = useState(false);
+  const [initialMasterJson, setInitialMasterJson] = useState('');
   const [locEditTarget, setLocEditTarget] = useState(null);
   const [draft, setDraft] = useState(() => emptyModifierDraft());
   const [formErr, setFormErr] = useState('');
@@ -92,8 +93,10 @@ export default function ModifiersPage() {
     if (mod) {
       const eff = locationObj ? getEffectiveValuesForLocation(mod, locationObj.id) : mod;
       setEditingId(mod.id);
+      const initName = eff.name || mod.name || '';
+      setInitialMasterJson(locationObj ? initName.trim() : '');
       setDraft({
-        name: eff.name || mod.name || '',
+        name: initName,
         price: Number(eff.price ?? mod.price ?? 0).toFixed(2),
         status: eff.status === 'Inactive' ? 'Inactive' : 'Active',
         location_ids: Array.isArray(mod.location_ids)
@@ -106,6 +109,7 @@ export default function ModifiersPage() {
       });
     } else {
       setEditingId(null);
+      setInitialMasterJson('');
       setDraft(emptyModifierDraft(writeLocationId ? [writeLocationId] : []));
     }
     setModalOpen(true);
@@ -123,7 +127,8 @@ export default function ModifiersPage() {
     e.preventDefault();
     const cleanName = String(draft.name || '').trim();
     const numericPrice = Number(draft.price);
-    const isMasterAllowed = !editingLoc || updateMaster;
+    const masterChanged = Boolean(editingLoc && cleanName !== initialMasterJson);
+    const isMasterAllowed = !editingLoc || updateMaster || masterChanged;
 
     if (isMasterAllowed && !cleanName) {
       setFormErr('Modifier Name is required.');
@@ -420,10 +425,13 @@ export default function ModifiersPage() {
               className="am-input"
               placeholder="e.g., Extra Cheese"
               maxLength={150}
-              disabled={Boolean(editingLoc) && !updateMaster}
               value={draft.name}
-              onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}
-              autoFocus={!editingLoc}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDraft((p) => ({ ...p, name: val }));
+                if (editingLoc) setUpdateMaster(val.trim() !== initialMasterJson);
+              }}
+              autoFocus
             />
           </div>
 

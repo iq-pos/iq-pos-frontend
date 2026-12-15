@@ -29,6 +29,7 @@ export default function ProductCard({
   onUpdateCartQty,
   onOpenModifierModal,
   onOpenComboModal,
+  onOpenVariationModal,
   layout = 'layout_1',
 }) {
   const [imgSrc, setImgSrc] = useState(null);
@@ -60,6 +61,18 @@ export default function ProductCard({
   }, [product.image_url]);
 
   const isCombo = product.product_type === 'combo';
+  const hasVariations =
+    Boolean(product.has_variations) &&
+    Array.isArray(product.variations) &&
+    product.variations.length > 0;
+  const activeVariations = hasVariations
+    ? product.variations.filter((v) => v.status !== 'Inactive')
+    : [];
+  const priceValues = activeVariations.length
+    ? activeVariations.map((v) => parseFloat(v.price) || 0)
+    : [];
+  const minVarPrice = priceValues.length ? Math.min(...priceValues) : parseFloat(product.price || 0);
+  const maxVarPrice = priceValues.length ? Math.max(...priceValues) : minVarPrice;
   const hasModifierSets = getSelectableModifierSets(product).length > 0;
   const isLegacyModifier =
     product.product_type === 'modifier' &&
@@ -79,6 +92,8 @@ export default function ProductCard({
   const handleCardAction = () => {
     if (isCombo) {
       onOpenComboModal(product);
+    } else if (hasVariations && onOpenVariationModal) {
+      onOpenVariationModal(product);
     } else if (isModifier) {
       onOpenModifierModal(product);
     } else {
@@ -121,7 +136,12 @@ export default function ProductCard({
           </span>
 
           {/* Type Badge Tagged on Image Corner */}
-          {isModifier && <span className="product-type-badge-sm modifier">Custom</span>}
+          {hasVariations && !isCombo && (
+            <span className="product-type-badge-sm modifier" style={{ background: '#7c3aed' }}>
+              {activeVariations.length || product.variations.length} Options
+            </span>
+          )}
+          {!hasVariations && isModifier && <span className="product-type-badge-sm modifier">Custom</span>}
           {isCombo && <span className="product-type-badge-sm combo">Combo</span>}
         </div>
 
@@ -167,7 +187,9 @@ export default function ProductCard({
                 color: '#0f172a',
               }}
             >
-              ₹{parseFloat(product.price || 0).toFixed(2)}
+              {hasVariations && minVarPrice !== maxVarPrice
+                ? `From ₹${minVarPrice.toFixed(2)}`
+                : `₹${(hasVariations ? minVarPrice : parseFloat(product.price || 0)).toFixed(2)}`}
             </div>
 
             <div
@@ -181,7 +203,15 @@ export default function ProductCard({
                 flexShrink: 0,
               }}
             >
-              {isModifier ? (
+              {hasVariations && onOpenVariationModal && !isCombo ? (
+                <button
+                  type="button"
+                  className={`btn-add-item-v2 ${qtyInCart > 0 ? 'added' : ''}`}
+                  onClick={() => onOpenVariationModal(product)}
+                >
+                  {qtyInCart > 0 ? `Options (${qtyInCart})` : 'Options +'}
+                </button>
+              ) : isModifier ? (
                 <button
                   type="button"
                   className={`btn-add-item-v2 ${qtyInCart > 0 ? 'added' : ''}`}
@@ -280,7 +310,12 @@ export default function ProductCard({
           )}
 
           {/* Type Badge Tagged on Image Corner */}
-          {isModifier && <span className="product-type-badge-sm modifier">Custom</span>}
+          {hasVariations && !isCombo && (
+            <span className="product-type-badge-sm modifier" style={{ background: '#7c3aed' }}>
+              {activeVariations.length || product.variations.length} Options
+            </span>
+          )}
+          {!hasVariations && isModifier && <span className="product-type-badge-sm modifier">Custom</span>}
           {isCombo && <span className="product-type-badge-sm combo">Combo</span>}
         </div>
       </div>
@@ -312,11 +347,20 @@ export default function ProductCard({
         {/* Price & Add Button Row */}
         <div className="product-action-row">
           <div className="product-price">
-            ₹{parseFloat(product.price || 0).toFixed(2)}
+            {hasVariations && minVarPrice !== maxVarPrice
+              ? `From ₹${minVarPrice.toFixed(2)}`
+              : `₹${(hasVariations ? minVarPrice : parseFloat(product.price || 0)).toFixed(2)}`}
           </div>
 
           <div className="product-action-btn-wrap" onClick={(e) => e.stopPropagation()}>
-            {isModifier ? (
+            {hasVariations && onOpenVariationModal && !isCombo ? (
+              <button
+                className={`btn-add-item ${qtyInCart > 0 ? 'added' : ''}`}
+                onClick={() => onOpenVariationModal(product)}
+              >
+                {qtyInCart > 0 ? `Options (${qtyInCart})` : 'Options +'}
+              </button>
+            ) : isModifier ? (
               <button
                 className={`btn-add-item ${qtyInCart > 0 ? 'added' : ''}`}
                 onClick={() => onOpenModifierModal(product)}

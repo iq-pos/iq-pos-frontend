@@ -143,6 +143,18 @@ const MODULE_ITEMS = [
     },
     locked: false,
   },
+  {
+    key: 'module_product_tax',
+    title: 'Product-Based Tax',
+    desc: 'Per-product tax override (Custom %, Tax, or Tax Group) alongside Global Tax Group or Overall Tax.',
+    icon: FaPercent,
+    iconStyle: {
+      background: 'rgba(14, 165, 233, 0.15)',
+      color: '#0ea5e9',
+      borderColor: 'rgba(14, 165, 233, 0.3)',
+    },
+    locked: false,
+  },
 ];
 
 function extractModules(obj) {
@@ -156,6 +168,7 @@ function extractModules(obj) {
     module_stock_management: Boolean(obj?.module_stock_management),
     module_smart_ordering: Boolean(obj?.module_smart_ordering),
     module_sales_commission: Boolean(obj?.module_sales_commission),
+    module_product_tax: Boolean(obj?.module_product_tax),
   };
 }
 

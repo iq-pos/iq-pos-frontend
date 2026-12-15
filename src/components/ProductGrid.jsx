@@ -12,6 +12,7 @@ export default function ProductGrid({
   onUpdateCartQty,
   onOpenModifierModal,
   onOpenComboModal,
+  onOpenVariationModal,
   observerTargetRef,
   layout = 'layout_1',
 }) {
@@ -54,6 +55,7 @@ export default function ProductGrid({
                 onUpdateCartQty={onUpdateCartQty}
                 onOpenModifierModal={onOpenModifierModal}
                 onOpenComboModal={onOpenComboModal}
+                onOpenVariationModal={onOpenVariationModal}
               />
             ))}
           </div>

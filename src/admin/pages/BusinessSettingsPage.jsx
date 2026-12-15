@@ -112,6 +112,8 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
   const [taxGroupsList, setTaxGroupsList] = useState([]);
   const [activeTaxGroupId, setActiveTaxGroupId] = useState(null);
   const [fallbackTax, setFallbackTax] = useState('5.00');
+  const [productTaxAllowed, setProductTaxAllowed] = useState(false);
+  const [productTaxEnabled, setProductTaxEnabled] = useState(false);
   const [savingTaxCfg, setSavingTaxCfg] = useState(false);
 
   // Tax item modal
@@ -233,6 +235,22 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
     if (data && typeof data === 'object' && data.active_tax_group_id !== undefined) {
       setActiveTaxGroupId(data.active_tax_group_id ? Number(data.active_tax_group_id) : null);
     }
+    if (data && typeof data === 'object') {
+      const parseFlag = (v) =>
+        v === true || v === 1 || v === '1' || String(v || '').trim().toLowerCase() === 'true';
+      if (data.product_based_tax_allowed !== undefined) {
+        const allowed = Boolean(data.product_based_tax_allowed);
+        setProductTaxAllowed(allowed);
+        if (!allowed) setProductTaxEnabled(false);
+      }
+      const rawEnabled =
+        data.product_based_tax_enabled !== undefined
+          ? data.product_based_tax_enabled
+          : data.settings?.product_based_tax_enabled;
+      if (rawEnabled !== undefined) {
+        setProductTaxEnabled(parseFlag(rawEnabled));
+      }
+    }
   };
 
   const fetchMultiTaxData = async () => {
@@ -242,6 +260,15 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
         setTaxesList(Array.isArray(data.taxes) ? data.taxes : []);
         setTaxGroupsList(Array.isArray(data.tax_groups) ? data.tax_groups : []);
         setActiveTaxGroupId(data.active_tax_group_id ? Number(data.active_tax_group_id) : null);
+        if (data.product_based_tax_allowed !== undefined) {
+          const allowed = Boolean(data.product_based_tax_allowed);
+          setProductTaxAllowed(allowed);
+          if (!allowed) setProductTaxEnabled(false);
+        }
+        if (data.product_based_tax_enabled !== undefined) {
+          const v = data.product_based_tax_enabled;
+          setProductTaxEnabled(v === true || v === 1 || String(v).toLowerCase() === 'true');
+        }
       }
     } catch (err) {
       toast(err.message || 'Failed to load taxes.', 'error');
@@ -283,7 +310,14 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
     try {
       const data = await AdminApi.get(`/api/settings${bizQuery}`);
       if (data.success && data.settings) {
-        applyTaxValue(data.settings);
+        applyTaxValue({
+          ...data.settings,
+          product_based_tax_allowed: data.product_based_tax_allowed,
+          product_based_tax_enabled:
+            data.product_based_tax_enabled !== undefined
+              ? data.product_based_tax_enabled
+              : data.settings.product_based_tax_enabled,
+        });
         const s = data.settings;
         const enabled =
           s.round_off_enabled === undefined
@@ -336,7 +370,7 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
     }
     setSavingTaxCfg(true);
     try {
-      const [taxRes, groupRes] = await Promise.all([
+      const calls = [
         AdminApi.post(`/api/settings${bizQuery}`, {
           business_id: businessId,
           setting_key: 'tax_percentage',
@@ -347,9 +381,22 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
           setting_key: 'active_tax_group_id',
           setting_value: activeTaxGroupId !== null ? String(activeTaxGroupId) : '',
         }),
-      ]);
+      ];
+      if (productTaxAllowed) {
+        calls.push(
+          AdminApi.post(`/api/settings${bizQuery}`, {
+            business_id: businessId,
+            setting_key: 'product_based_tax_enabled',
+            setting_value: productTaxEnabled ? 'true' : 'false',
+          })
+        );
+      }
+      const [taxRes, groupRes, pTaxRes] = await Promise.all(calls);
       if (taxRes?.value !== undefined) applyTaxValue(taxRes.value);
       setActiveTaxGroupId(groupRes?.active_tax_group_id ? Number(groupRes.active_tax_group_id) : null);
+      if (pTaxRes && pTaxRes.product_based_tax_enabled !== undefined) {
+        setProductTaxEnabled(Boolean(pTaxRes.product_based_tax_enabled));
+      }
       toast('Tax configuration saved successfully.', 'success');
     } catch (err) {
       toast(err.message || 'Failed to save tax configuration.', 'error');
@@ -989,13 +1036,16 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
               </div>
               <span className={`adm-badge ${activeTaxGroupId ? 'adm-badge-green' : 'adm-badge-amber'}`}>
                 <span className="adm-status-dot" />
-                {activeTaxGroupId ? 'Tax Group Active' : 'Fallback Rate Active'}
+                {activeTaxGroupId
+                  ? (productTaxAllowed && productTaxEnabled ? 'Tax Group + Product-Based Tax' : 'Tax Group Only')
+                  : (productTaxAllowed && productTaxEnabled ? 'Overall Tax + Product-Based Tax' : 'Overall Tax Only')}
               </span>
             </div>
 
             <form className="bs-gst-content" onSubmit={handleSaveTaxConfig}>
               {(() => {
                 const selectedGroup = taxGroupsList.find((g) => Number(g.id) === Number(activeTaxGroupId)) || null;
+                const pTaxActive = productTaxAllowed && productTaxEnabled;
                 return (
                   <>
                     <div className={`bs-gst-status-banner ${selectedGroup ? 'group-mode' : 'fallback-mode'}`}>
@@ -1005,13 +1055,15 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
                       <div style={{ flex: 1, minWidth: 200 }}>
                         <div className="bs-gst-status-heading">
                           {selectedGroup
-                            ? `Active Tax Rule: ${selectedGroup.name} (${fmtPct(selectedGroup.total_percentage)}%)`
-                            : `Fallback Tax Rule Active: ${fmtPct(fallbackTax || 0)}% Single Rate`}
+                            ? `Active Tax Rule: ${selectedGroup.name} (${fmtPct(selectedGroup.total_percentage)}%)${pTaxActive ? ' + Product-Based Tax' : ''}`
+                            : `Overall Tax Rule Active: ${fmtPct(fallbackTax || 0)}% Single Rate${pTaxActive ? ' + Product-Based Tax' : ''}`}
                         </div>
                         <div className="bs-gst-status-sub">
-                          {selectedGroup
-                            ? 'All POS & Smart Ordering carts automatically split taxes using this group unless overridden per product.'
-                            : 'No Tax Group is currently selected. Checkout will apply the single fallback percentage below.'}
+                          {pTaxActive
+                            ? `Products with individual Product-Based Tax use their own tax rule only (no stacking). Other products fall back to ${selectedGroup ? selectedGroup.name : `${fmtPct(fallbackTax || 0)}% Overall Tax`}.`
+                            : (selectedGroup
+                                ? 'All POS & Smart Ordering carts apply taxes from this active Tax Group.'
+                                : 'No Tax Group is currently selected. Checkout applies the single Overall Tax rate below.')}
                         </div>
                       </div>
                       {selectedGroup?.taxes?.length ? (
@@ -1105,6 +1157,42 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
                         </div>
                       </div>
                     </div>
+
+                    {productTaxAllowed && (
+                      <div
+                        className={`bs-gst-mode-panel ${productTaxEnabled ? 'selected' : ''}`}
+                        style={{ marginTop: 14 }}
+                      >
+                        <div className="bs-gst-panel-top" style={{ alignItems: 'center' }}>
+                          <div>
+                            <span className="bs-gst-panel-title">
+                              <FiPercent /> 3. Product-Based Tax Override
+                            </span>
+                            <div className="adm-hint" style={{ marginTop: 4 }}>
+                              When enabled, products configured with their own tax use ONLY their product-specific tax instead of the Global Tax Group or Overall Tax above.
+                            </div>
+                          </div>
+                          <label
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              cursor: 'pointer',
+                              fontWeight: 600,
+                              fontSize: 13.5,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={Boolean(productTaxEnabled)}
+                              onChange={(e) => setProductTaxEnabled(e.target.checked)}
+                            />
+                            <span>{productTaxEnabled ? 'Enabled' : 'Disabled'}</span>
+                          </label>
+                        </div>
+                      </div>
+                    )}
 
                       <div className="bs-gst-submit-wrap" style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}>
                         <button type="submit" className="adm-btn adm-btn-primary" disabled={savingTaxCfg}>

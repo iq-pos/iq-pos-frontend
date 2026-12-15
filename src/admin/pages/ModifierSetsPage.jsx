@@ -272,6 +272,7 @@ export default function ModifierSetsPage() {
   const [editingId, setEditingId] = useState(null);
   const [editingLoc, setEditingLoc] = useState(null);
   const [updateMaster, setUpdateMaster] = useState(false);
+  const [initialMasterJson, setInitialMasterJson] = useState('');
   const [locEditTarget, setLocEditTarget] = useState(null);
   const [draft, setDraft] = useState(() => emptySetDraft());
   const [formErr, setFormErr] = useState('');
@@ -368,6 +369,7 @@ export default function ModifierSetsPage() {
     setEditingId(null);
     setEditingLoc(null);
     setUpdateMaster(false);
+    setInitialMasterJson('');
     setDraft(emptySetDraft(writeLocationId ? [writeLocationId] : []));
     resetProductSearch();
     resetModifierSearch();
@@ -395,20 +397,32 @@ export default function ModifierSetsPage() {
     }
 
     const eff = loc ? getEffectiveValuesForLocation(source, loc.id) : source;
+    const initName = eff.name || source.name || '';
+    const initProductIds = Array.isArray(source.product_ids)
+      ? source.product_ids.map(Number).filter((n) => n > 0)
+      : [];
+    const initModifierIds = Array.isArray(source.modifier_ids)
+      ? source.modifier_ids.map(Number).filter((n) => n > 0)
+      : [];
     setEditingId(source.id);
     setEditingLoc(loc || null);
     setUpdateMaster(false);
+    setInitialMasterJson(
+      loc
+        ? JSON.stringify({
+            name: initName.trim(),
+            product_ids: [...initProductIds].sort((a, b) => a - b),
+            modifier_ids: [...initModifierIds].sort((a, b) => a - b),
+          })
+        : ''
+    );
     setDraft({
-      name: eff.name || source.name || '',
+      name: initName,
       status: eff.status === 'Inactive' ? 'Inactive' : 'Active',
       min_selection: String(eff.min_selection ?? source.min_selection ?? 0),
       max_selection: String(eff.max_selection ?? source.max_selection ?? 1),
-      product_ids: Array.isArray(source.product_ids)
-        ? source.product_ids.map(Number).filter((n) => n > 0)
-        : [],
-      modifier_ids: Array.isArray(source.modifier_ids)
-        ? source.modifier_ids.map(Number).filter((n) => n > 0)
-        : [],
+      product_ids: initProductIds,
+      modifier_ids: initModifierIds,
       location_ids: Array.isArray(source.location_ids)
         ? source.location_ids
         : source.location_id
@@ -427,15 +441,24 @@ export default function ModifierSetsPage() {
     setLocEditTarget(ms);
   };
 
+  const buildSetMasterJson = (d) =>
+    JSON.stringify({
+      name: String(d.name || '').trim(),
+      product_ids: [...(d.product_ids || [])].map(Number).sort((a, b) => a - b),
+      modifier_ids: [...(d.modifier_ids || [])].map(Number).sort((a, b) => a - b),
+    });
+
   const toggleDraftId = (field, rawId) => {
     const id = Number(rawId);
     setDraft((prev) => {
       const current = prev[field] || [];
       const exists = current.includes(id);
-      return {
+      const nextDraft = {
         ...prev,
         [field]: exists ? current.filter((x) => x !== id) : [...current, id],
       };
+      if (editingLoc) setUpdateMaster(buildSetMasterJson(nextDraft) !== initialMasterJson);
+      return nextDraft;
     });
   };
 
@@ -446,7 +469,9 @@ export default function ModifierSetsPage() {
       for (const item of items) {
         if (item && item.id != null) next.add(Number(item.id));
       }
-      return { ...prev, [field]: Array.from(next) };
+      const nextDraft = { ...prev, [field]: Array.from(next) };
+      if (editingLoc) setUpdateMaster(buildSetMasterJson(nextDraft) !== initialMasterJson);
+      return nextDraft;
     });
   };
 
@@ -457,7 +482,8 @@ export default function ModifierSetsPage() {
     const maxRaw = String(draft.max_selection ?? '').trim();
     const minVal = Number(minRaw);
     const maxVal = Number(maxRaw);
-    const isMasterAllowed = !editingLoc || updateMaster;
+    const masterChanged = Boolean(editingLoc && buildSetMasterJson(draft) !== initialMasterJson);
+    const isMasterAllowed = !editingLoc || updateMaster || masterChanged;
 
     if (isMasterAllowed && !cleanName) {
       setFormErr('Modifier Set Name is required.');
@@ -805,10 +831,13 @@ export default function ModifierSetsPage() {
                 className="am-input"
                 placeholder="e.g., Pizza Toppings, Burger Options"
                 maxLength={150}
-                disabled={Boolean(editingLoc) && !updateMaster}
                 value={draft.name}
-                onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}
-                autoFocus={!editingLoc}
+                onChange={(e) => {
+                  const nextDraft = { ...draft, name: e.target.value };
+                  setDraft(nextDraft);
+                  if (editingLoc) setUpdateMaster(buildSetMasterJson(nextDraft) !== initialMasterJson);
+                }}
+                autoFocus
               />
             </div>
 
@@ -858,7 +887,7 @@ export default function ModifierSetsPage() {
           </div>
 
           {/* B. Product Selection (on-demand search; never loads all products by default) */}
-          <div style={editingLoc && !updateMaster ? { opacity: 0.55, pointerEvents: 'none' } : undefined}>
+          <div>
           <SelectorSearchBox
             title={`Assign Products (${draft.product_ids.length} selected)`}
             subtitle="Search products to assign them to this Modifier Set on POS."
@@ -866,7 +895,11 @@ export default function ModifierSetsPage() {
             itemCache={productCache}
             onToggleId={(id) => toggleDraftId('product_ids', id)}
             onSelectFiltered={() => selectAllFiltered('product_ids', filteredProducts)}
-            onClearAll={() => setDraft((p) => ({ ...p, product_ids: [] }))}
+            onClearAll={() => {
+              const nextDraft = { ...draft, product_ids: [] };
+              setDraft(nextDraft);
+              if (editingLoc) setUpdateMaster(buildSetMasterJson(nextDraft) !== initialMasterJson);
+            }}
             searchValue={productSearch}
             onSearchChange={setProductSearch}
             searchPlaceholder="Search products by name, category, or SKU…"
@@ -902,7 +935,11 @@ export default function ModifierSetsPage() {
             itemCache={modifierCache}
             onToggleId={(id) => toggleDraftId('modifier_ids', id)}
             onSelectFiltered={() => selectAllFiltered('modifier_ids', filteredModifiers)}
-            onClearAll={() => setDraft((p) => ({ ...p, modifier_ids: [] }))}
+            onClearAll={() => {
+              const nextDraft = { ...draft, modifier_ids: [] };
+              setDraft(nextDraft);
+              if (editingLoc) setUpdateMaster(buildSetMasterJson(nextDraft) !== initialMasterJson);
+            }}
             searchValue={modifierSearch}
             onSearchChange={setModifierSearch}
             searchPlaceholder="Search modifiers by name…"

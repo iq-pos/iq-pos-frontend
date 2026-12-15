@@ -20,6 +20,8 @@ import {
   customerRegister,
   customerLogin,
   fetchDisplayAssets,
+  fetchDeliveryConfig,
+  placeDeliveryOrder,
   resolveImageUrl,
   getStoredBusinessId,
   getStoredLocationId,
@@ -48,6 +50,7 @@ import {
 import Header from './components/Header';
 import ModifierModal from './components/ModifierModal';
 import ComboModal from './components/ComboModal';
+import VariationModal from './components/VariationModal';
 import AuthModal from './components/AuthModal';
 import BottomNav from './components/BottomNav';
 
@@ -65,6 +68,7 @@ import SignUpView from './pages/SignUpView';
 import LoginView from './pages/LoginView';
 import CartView from './pages/CartView';
 import OrdersView from './pages/OrdersView';
+import DeliveryHistoryView from './pages/DeliveryHistoryView';
 import AdminPortalApp from './admin/AdminPortalApp';
 import SuperAdminApp from './superadmin/SuperAdminApp';
 import { isSuperAdminPath } from './superadmin/superAdminRoutes';
@@ -98,6 +102,13 @@ function parseSyncSettingsToState(parsed) {
     taxPct,
     ro,
     activeTaxGroup: parsed?.active_tax_group || null,
+    productBasedTaxEnabled:
+      parsed?.product_based_tax_enabled === true ||
+      parsed?.product_based_tax_enabled === 'true' ||
+      parsed?.product_based_tax_enabled === 1 ||
+      parsed?.product_based_tax_enabled === '1',
+    availableTaxes: Array.isArray(parsed?.taxes) ? parsed.taxes : [],
+    availableTaxGroups: Array.isArray(parsed?.tax_groups) ? parsed.tax_groups : [],
     paymentMethods: Array.isArray(parsed?.payment_methods) ? parsed.payment_methods : [],
   };
 }
@@ -110,9 +121,39 @@ function SmartOrderingApp() {
   });
 
   // ── Takeaway Mode Detection (/?takeaway or path-based /menu, /cart) ──
+  const [isDelivery, setIsDelivery] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('delivery') || params.get('mode') === 'delivery') {
+      try {
+        sessionStorage.setItem('smart_ordering_is_delivery', 'true');
+        sessionStorage.removeItem('smart_ordering_is_takeaway');
+        sessionStorage.removeItem('smart_ordering_table_id');
+        sessionStorage.removeItem('smart_ordering_qr_token');
+      } catch { }
+      return true;
+    }
+    const pathname = window.location.pathname.toLowerCase();
+    const paramId = params.get('tableId') || params.get('table') || params.get('tid');
+    const hasTableInUrl = Boolean(paramId && paramId.trim()) || /\/table\/(\d+)/.test(pathname);
+    const hasTakeawayInUrl = params.has('takeaway') || params.get('mode') === 'takeaway';
+    const hasQrInUrl = Boolean(params.get('qr'));
+    if (hasTableInUrl || hasTakeawayInUrl || hasQrInUrl) {
+      try { sessionStorage.removeItem('smart_ordering_is_delivery'); } catch { }
+      return false;
+    }
+    try {
+      return sessionStorage.getItem('smart_ordering_is_delivery') === 'true';
+    } catch { }
+    return false;
+  });
+
   const [isTakeaway, setIsTakeaway] = useState(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
+    if (params.has('delivery') || params.get('mode') === 'delivery') {
+      return false;
+    }
     if (params.has('takeaway') || params.get('mode') === 'takeaway') {
       try {
         sessionStorage.setItem('smart_ordering_is_takeaway', 'true');
@@ -210,7 +251,7 @@ function SmartOrderingApp() {
 
   // Static QR (?tableId=... without Dynamic QR token) uses the exact same payment flow as Takeaway.
   // Dynamic QR (?tableId=...&token=...) continues using the Dine-In Pay After Dining flow.
-  const isStaticQr = !isTakeaway && Boolean(tableId) && !qrToken;
+  const isStaticQr = !isDelivery && !isTakeaway && Boolean(tableId) && !qrToken;
   const usesTakeawayPayment = isTakeaway || isStaticQr;
 
   // ── 1b. Business ID & Location ID Detection (URL-first) ───────────────
@@ -284,6 +325,7 @@ function SmartOrderingApp() {
     const { taxPct } = parseSyncSettingsToState(parsed);
     return {
       register_with_password: false,
+      guest_login_enabled: true,
       tax_percentage: taxPct,
       enable_delivery_module: false, // OFF by default until confirmed from server
     };
@@ -309,6 +351,13 @@ function SmartOrderingApp() {
     }
   });
   const [token, setToken] = useState(() => localStorage.getItem('smart_ordering_token') || '');
+  const [isGuest, setIsGuest] = useState(() => {
+    try {
+      return !localStorage.getItem('smart_ordering_customer') && sessionStorage.getItem('smart_ordering_guest') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -330,9 +379,32 @@ function SmartOrderingApp() {
       null
     );
   });
+  const [deliveryAssets, setDeliveryAssets] = useState(null);
+  const [deliveryAddress, setDeliveryAddress] = useState(() => {
+    try {
+      const stored = localStorage.getItem('smart_ordering_customer');
+      const parsed = stored ? JSON.parse(stored) : null;
+      return parsed?.address ? String(parsed.address) : '';
+    } catch {
+      return '';
+    }
+  });
 
   useEffect(() => {
     let isMounted = true;
+    if (isDelivery) {
+      fetchDeliveryConfig(businessId, locationId)
+        .then((res) => {
+          if (isMounted && res && res.success) {
+            setDeliveryAssets(res);
+          }
+        })
+        .catch((err) => console.warn('Could not fetch delivery config:', err));
+      return () => {
+        isMounted = false;
+      };
+    }
+
     const cacheKey = `smart_ordering_display_assets_${scopedSuffix}`;
     const cached = readScopedJson(typeof sessionStorage !== 'undefined' ? sessionStorage : null, cacheKey, null);
     setDisplayAssets(cached);
@@ -352,11 +424,35 @@ function SmartOrderingApp() {
     return () => {
       isMounted = false;
     };
-  }, [businessId, locationId, scopedSuffix]);
+  }, [businessId, locationId, scopedSuffix, isDelivery]);
 
-  const landingImageUrl = resolveImageUrl(displayAssets?.landing_image?.image_url) || '';
-  const logoUrl = resolveImageUrl(displayAssets?.logo?.image_url) || '';
-  const headlineConfig = displayAssets?.config || null;
+  const deliveryFee = isDelivery ? (parseFloat(deliveryAssets?.config?.delivery_fee || 0) || 0) : 0;
+  const landingImageUrl = isDelivery ? '' : (resolveImageUrl(displayAssets?.landing_image?.image_url) || '');
+  const logoUrl = isDelivery
+    ? (resolveImageUrl(deliveryAssets?.logo_full_url || deliveryAssets?.logo_url || deliveryAssets?.logo?.image_url) || '')
+    : (resolveImageUrl(displayAssets?.logo?.image_url) || '');
+  const headlineConfig = isDelivery ? (deliveryAssets?.config || null) : (displayAssets?.config || null);
+  const activeBanners = isDelivery ? (deliveryAssets?.banners || []) : (displayAssets?.banner_images || []);
+  const guestLoginEnabled = isDelivery
+    ? false
+    : (displayAssets?.config?.guest_login_enabled !== undefined
+        ? Boolean(displayAssets.config.guest_login_enabled)
+        : (settings.guest_login_enabled !== false));
+  const guestLoginEnabledRef = useRef(guestLoginEnabled);
+  guestLoginEnabledRef.current = guestLoginEnabled;
+
+  useEffect(() => {
+    if ((!guestLoginEnabled || isDelivery) && isGuest && (!customer || isDelivery)) {
+      setIsGuest(false);
+      try { sessionStorage.removeItem('smart_ordering_guest'); } catch { }
+    }
+  }, [guestLoginEnabled, isDelivery, isGuest, customer]);
+
+  useEffect(() => {
+    if (isDelivery && customer?.address && !deliveryAddress.trim()) {
+      setDeliveryAddress(String(customer.address));
+    }
+  }, [isDelivery, customer, deliveryAddress]);
 
   // viewMode: 'landing' | 'signup' | 'login' | 'no_table' | 'table_reserved' | 'table_available' | 'table_occupied' | 'current_order' | 'menu' | 'menu_continue' | 'account' | 'takeaway_success'
   const getInitialViewMode = () => {
@@ -390,6 +486,7 @@ function SmartOrderingApp() {
       return 'takeaway_success';
     }
     if (pathname === '/' || pathname === '/landing') {
+      if (isDelivery) return 'menu';
       return 'landing';
     }
 
@@ -399,6 +496,9 @@ function SmartOrderingApp() {
     if (params.has('cart')) return 'cart';
     if (params.has('account')) return 'account';
     if (params.has('orders')) return 'orders';
+    if (params.has('delivery') || params.get('mode') === 'delivery') {
+      return 'menu';
+    }
     if (params.has('takeaway') || params.get('mode') === 'takeaway') {
       const initialSuffix = getScopedStorageSuffix(getStoredBusinessId(), getStoredLocationId());
       const savedOrder = readScopedJson(
@@ -483,6 +583,7 @@ function SmartOrderingApp() {
     try {
       if (typeof window !== 'undefined') {
         const nextParams = new URLSearchParams();
+        if (isDelivery) nextParams.set('delivery', '');
         const activeBiz = businessId || getStoredBusinessId();
         const activeLoc = locationId || getStoredLocationId();
         if (activeBiz) nextParams.set('business_id', String(activeBiz).trim());
@@ -497,7 +598,7 @@ function SmartOrderingApp() {
         }
       }
     } catch { }
-  }, [usesTakeawayPayment, activeOrder, businessId, locationId]);
+  }, [isDelivery, usesTakeawayPayment, activeOrder, businessId, locationId]);
 
   // Scroll to top immediately on any route / viewMode transition
   useEffect(() => {
@@ -552,13 +653,15 @@ function SmartOrderingApp() {
         setViewMode('account');
       } else if (params.has('orders')) {
         setViewMode('orders');
+      } else if (isDelivery || params.has('delivery') || params.get('mode') === 'delivery') {
+        setViewMode('menu');
       } else {
         setViewMode('landing');
       }
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [usesTakeawayPayment, activeOrder, businessId, locationId]);
+  }, [isDelivery, usesTakeawayPayment, activeOrder, businessId, locationId]);
 
   // ── 4. Categories & Products (20 per request) ──────────
   const [categories, setCategories] = useState([]);
@@ -578,6 +681,7 @@ function SmartOrderingApp() {
   // ── 5. Modals & Cart ───────────────────────────────────
   const [modifierModalItem, setModifierModalItem] = useState(null);
   const [comboModalItem, setComboModalItem] = useState(null);
+  const [variationModalItem, setVariationModalItem] = useState(null);
   const [activeTaxGroup, setActiveTaxGroup] = useState(() => {
     const initialSuffix = getScopedStorageSuffix(getStoredBusinessId(), getStoredLocationId());
     const parsed = readScopedJson(
@@ -586,6 +690,33 @@ function SmartOrderingApp() {
       null
     );
     return parseSyncSettingsToState(parsed).activeTaxGroup;
+  });
+  const [productBasedTaxEnabled, setProductBasedTaxEnabled] = useState(() => {
+    const initialSuffix = getScopedStorageSuffix(getStoredBusinessId(), getStoredLocationId());
+    const parsed = readScopedJson(
+      typeof localStorage !== 'undefined' ? localStorage : null,
+      `smart_ordering_sync_settings_${initialSuffix}`,
+      null
+    );
+    return parseSyncSettingsToState(parsed).productBasedTaxEnabled;
+  });
+  const [availableTaxes, setAvailableTaxes] = useState(() => {
+    const initialSuffix = getScopedStorageSuffix(getStoredBusinessId(), getStoredLocationId());
+    const parsed = readScopedJson(
+      typeof localStorage !== 'undefined' ? localStorage : null,
+      `smart_ordering_sync_settings_${initialSuffix}`,
+      null
+    );
+    return parseSyncSettingsToState(parsed).availableTaxes;
+  });
+  const [availableTaxGroups, setAvailableTaxGroups] = useState(() => {
+    const initialSuffix = getScopedStorageSuffix(getStoredBusinessId(), getStoredLocationId());
+    const parsed = readScopedJson(
+      typeof localStorage !== 'undefined' ? localStorage : null,
+      `smart_ordering_sync_settings_${initialSuffix}`,
+      null
+    );
+    return parseSyncSettingsToState(parsed).availableTaxGroups;
   });
   const [cart, setCart] = useState(() => {
     const initialSuffix = getScopedStorageSuffix(getStoredBusinessId(), getStoredLocationId());
@@ -651,6 +782,9 @@ function SmartOrderingApp() {
       );
       const parsedSync = parseSyncSettingsToState(scopedSync);
       setActiveTaxGroup(parsedSync.activeTaxGroup);
+      setProductBasedTaxEnabled(parsedSync.productBasedTaxEnabled);
+      setAvailableTaxes(parsedSync.availableTaxes);
+      setAvailableTaxGroups(parsedSync.availableTaxGroups);
       setRoundOff(parsedSync.ro);
       setSettings((prev) => ({ ...prev, tax_percentage: parsedSync.taxPct }));
       setPaymentMethods(parsedSync.paymentMethods);
@@ -714,11 +848,29 @@ function SmartOrderingApp() {
         const parsedActiveGroupId = rawActiveGroupId ? Number(rawActiveGroupId) : null;
         const resolvedActiveGroup = syncData.active_tax_group
           || (parsedActiveGroupId ? rawGroups.find((g) => Number(g.id) === parsedActiveGroupId) || null : null);
+        const prodTaxAllowedSync =
+          syncData.product_based_tax_allowed === true ||
+          syncData.product_based_tax_allowed === 1 ||
+          syncData.product_based_tax_allowed === '1' ||
+          syncData.product_based_tax_allowed === 'true';
+        const prodTaxEnabledSync =
+          prodTaxAllowedSync &&
+          (syncData.product_based_tax_enabled === true ||
+            syncData.product_based_tax_enabled === 1 ||
+            syncData.product_based_tax_enabled === '1' ||
+            syncData.product_based_tax_enabled === 'true' ||
+            syncData.settings?.product_based_tax_enabled === 'true' ||
+            syncData.settings?.product_based_tax_enabled === '1');
+        const rawSyncTaxes = Array.isArray(syncData.taxes) ? syncData.taxes : [];
 
         const syncBundle = {
           tax_percentage: taxPct,
           active_tax_group_id: resolvedActiveGroup ? Number(resolvedActiveGroup.id) : parsedActiveGroupId,
           active_tax_group: resolvedActiveGroup,
+          product_based_tax_allowed: prodTaxAllowedSync,
+          product_based_tax_enabled: prodTaxEnabledSync,
+          taxes: rawSyncTaxes,
+          tax_groups: rawGroups,
           round_off_enabled: roEnabled,
           round_off_type: roType,
           round_off_value: roVal,
@@ -733,6 +885,9 @@ function SmartOrderingApp() {
 
         // Update React state
         setActiveTaxGroup(resolvedActiveGroup);
+        setProductBasedTaxEnabled(prodTaxEnabledSync);
+        setAvailableTaxes(rawSyncTaxes);
+        setAvailableTaxGroups(rawGroups);
         setSettings((prev) => ({
           ...prev,
           tax_percentage: taxPct,
@@ -781,6 +936,7 @@ function SmartOrderingApp() {
           setSettings((prev) => ({
             ...prev,
             register_with_password: !!data.register_with_password,
+            guest_login_enabled: data.guest_login_enabled !== false,
             smart_ordering_base_url: data.smart_ordering_base_url || prev.smart_ordering_base_url || '',
             enable_delivery_module: !!data.enable_delivery_module,
           }));
@@ -858,6 +1014,7 @@ function SmartOrderingApp() {
         setShowAuthModal(false);
         setModifierModalItem(null);
         setComboModalItem(null);
+        setVariationModalItem(null);
         setActiveOrder(null);
         setViewMode('qr_expired');
         return false;
@@ -872,6 +1029,11 @@ function SmartOrderingApp() {
 
   // Run Dynamic QR token validation immediately on scan / mount
   useEffect(() => {
+    if (isDelivery) {
+      setIsValidatingQr(false);
+      setQrExpired(false);
+      return;
+    }
     if (qrToken && !isTakeaway) {
       validateDynamicQrSession();
     } else {
@@ -886,6 +1048,11 @@ function SmartOrderingApp() {
       return;
     }
     if (viewModeRef.current === 'signup' || viewModeRef.current === 'login') {
+      return;
+    }
+
+    if (isDelivery) {
+      setTableInfo({ id: null, table_name: 'Food Delivery', floor_name: 'Delivery' });
       return;
     }
 
@@ -988,9 +1155,10 @@ function SmartOrderingApp() {
           return data.order;
         });
 
-        // If customer signed in, show Current Order; else show Table Occupied
+        // If customer or active guest session, show Current Order; else show Table Occupied
         const storedCustomer = localStorage.getItem('smart_ordering_customer');
-        if (storedCustomer) {
+        const sessionGuest = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('smart_ordering_guest') === 'true';
+        if (storedCustomer || (sessionGuest && guestLoginEnabledRef.current)) {
           setViewMode((current) => (current === 'landing' || current === 'menu_continue' || current === 'menu' || current === 'account' || current === 'qr_expired' ? current : 'current_order'));
         } else {
           setViewMode((current) => (current === 'landing' || current === 'qr_expired' ? current : 'table_occupied'));
@@ -1019,19 +1187,18 @@ useEffect(() => {
   checkActiveOrder();
 }, [checkActiveOrder]);
 
-// Passive 30 s fallback poll — primary updates arrive via Socket.IO;
-// this catches any edge cases where a push was missed (e.g. mid-reconnect).
+// Passive 30 s fallback poll — primary updates arrive via Socket.IO (skipped for Food Delivery)
 useEffect(() => {
-  if (usesTakeawayPayment || !tableId) return;
+  if (isDelivery || usesTakeawayPayment || !tableId) return;
   const interval = setInterval(() => {
     checkActiveOrder();
   }, 30000);
   return () => clearInterval(interval);
-}, [tableId, usesTakeawayPayment, checkActiveOrder]);
+}, [isDelivery, tableId, usesTakeawayPayment, checkActiveOrder]);
 
-// Real-time Socket.IO — only active when Delivery module is enabled
+// Real-time Socket.IO — NEVER active for Food Delivery (rest/polling only) or when disabled
 useEffect(() => {
-  if (usesTakeawayPayment || !tableId || !settings.enable_delivery_module) {
+  if (isDelivery || usesTakeawayPayment || !tableId || !settings.enable_delivery_module) {
     // Module is OFF: disconnect any leftover socket and skip.
     disconnectTableSocket();
     return;
@@ -1091,7 +1258,7 @@ useEffect(() => {
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     disconnectTableSocket();
   };
-}, [tableId, usesTakeawayPayment, settings.enable_delivery_module, checkActiveOrder, businessId, locationId]);
+}, [isDelivery, tableId, usesTakeawayPayment, settings.enable_delivery_module, checkActiveOrder, businessId, locationId]);
 
 // Payment Methods (always synced exclusively from Admin Panel Smart Ordering config)
 const loadPaymentMethods = useCallback(async () => {
@@ -1178,7 +1345,23 @@ const loadCartConfig = useCallback(async () => {
     const methods = Array.isArray(configData.payment_methods) ? configData.payment_methods : [];
 
     // Update state
+    const prodTaxAllowedCfg =
+      configData.product_based_tax_allowed === true ||
+      configData.product_based_tax_allowed === 1 ||
+      configData.product_based_tax_allowed === '1' ||
+      configData.product_based_tax_allowed === 'true';
+    const prodTaxEnabledCfg =
+      prodTaxAllowedCfg &&
+      (configData.product_based_tax_enabled === true ||
+        configData.product_based_tax_enabled === 1 ||
+        configData.product_based_tax_enabled === '1' ||
+        configData.product_based_tax_enabled === 'true');
+    const rawCfgTaxes = Array.isArray(configData.taxes) ? configData.taxes : [];
+
     setActiveTaxGroup(resolvedActiveGroup);
+    setProductBasedTaxEnabled(prodTaxEnabledCfg);
+    setAvailableTaxes(rawCfgTaxes);
+    setAvailableTaxGroups(rawGroups);
     setSettings((prev) => ({
       ...prev,
       tax_percentage: parsedTax,
@@ -1208,6 +1391,10 @@ const loadCartConfig = useCallback(async () => {
       tax_percentage: parsedTax,
       active_tax_group_id: resolvedActiveGroup ? Number(resolvedActiveGroup.id) : parsedActiveGroupId,
       active_tax_group: resolvedActiveGroup,
+      product_based_tax_allowed: prodTaxAllowedCfg,
+      product_based_tax_enabled: prodTaxEnabledCfg,
+      taxes: rawCfgTaxes,
+      tax_groups: rawGroups,
       round_off_enabled: roEnabled,
       round_off_type: roType,
       round_off_value: roVal,
@@ -1358,11 +1545,37 @@ useEffect(() => {
 
 // ── 7. Cart & Order Handlers ───────────────────────────
 
+const guardDeliveryCustomerAuth = () => {
+  if (isDelivery && !customer) {
+    setAuthError('Please log in or sign up to add products to your Food Delivery cart.');
+    setShowAuthModal(true);
+    return false;
+  }
+  return true;
+};
+
+const handleGuardedModifierModal = (prod) => {
+  if (!guardDeliveryCustomerAuth()) return;
+  setModifierModalItem(prod);
+};
+
+const handleGuardedComboModal = (prod) => {
+  if (!guardDeliveryCustomerAuth()) return;
+  setComboModalItem(prod);
+};
+
+const handleGuardedVariationModal = (prod) => {
+  if (!guardDeliveryCustomerAuth()) return;
+  setVariationModalItem(prod);
+};
+
 const handleAddToCart = (product, selectionOrModifiers = null) => {
+  if (!guardDeliveryCustomerAuth()) return;
   const isCombo = product.product_type === 'combo';
   let modifierEntries = [];
   let comboSelections = [];
   let legacyModifiers = [];
+  let selectedVariation = product._selectedVariation || null;
   let addQty = 1;
 
   if (Array.isArray(selectionOrModifiers)) {
@@ -1377,6 +1590,9 @@ const handleAddToCart = (product, selectionOrModifiers = null) => {
     legacyModifiers = Array.isArray(selectionOrModifiers.legacyModifiers)
       ? selectionOrModifiers.legacyModifiers
       : [];
+    if (selectionOrModifiers.selectedVariation) {
+      selectedVariation = selectionOrModifiers.selectedVariation;
+    }
     addQty = Math.max(1, parseInt(selectionOrModifiers.quantity, 10) || 1);
   }
 
@@ -1398,10 +1614,13 @@ const handleAddToCart = (product, selectionOrModifiers = null) => {
   }
   modifiersTotal = round2(modifiersTotal);
 
-  const basePrice = round2(parseFloat(product.price) || 0);
+  const basePrice = round2(
+    parseFloat(selectedVariation ? selectedVariation.price : product.price) || 0
+  );
   const unitPrice = round2(basePrice + modifiersTotal);
   const cartKey = buildCartSignature({
     product,
+    variationId: selectedVariation?.id || null,
     unitPrice,
     modifierEntries,
     comboSelections,
@@ -1425,6 +1644,15 @@ const handleAddToCart = (product, selectionOrModifiers = null) => {
       {
         cartKey,
         product_id: product.id,
+        ...(selectedVariation
+          ? {
+              variation_id: selectedVariation.id,
+              variation_sku: selectedVariation.sku || null,
+              variation_barcode: selectedVariation.barcode || null,
+              variation_label: selectedVariation.combination_label || null,
+              variation_options_json: selectedVariation.options || [],
+            }
+          : {}),
         product_name: product.name,
         product_type: product.product_type || (isCombo ? 'combo' : 'normal'),
         base_price: basePrice,
@@ -1436,6 +1664,18 @@ const handleAddToCart = (product, selectionOrModifiers = null) => {
         combo_selections: comboSelections,
         modifiers: legacyModifiers,
         combo_items: product.combo_items || [],
+        product_tax_enabled: Boolean(
+          product.product_tax_enabled === true ||
+            product.product_tax_enabled === 1 ||
+            product.product_tax_enabled === '1' ||
+            product.product_tax_enabled === 'true'
+        ),
+        product_tax_type: product.product_tax_type || null,
+        product_tax_id: product.product_tax_id ?? null,
+        product_tax_group_id: product.product_tax_group_id ?? null,
+        product_tax_name: product.product_tax_name || null,
+        product_tax_percentage:
+          product.product_tax_percentage != null ? Number(product.product_tax_percentage) : null,
       },
     ];
   });
@@ -1470,12 +1710,17 @@ const cartTotals = calculateCartTotals(cart, {
   taxPercentage: settings.tax_percentage,
   activeTaxGroup,
   roundOff,
+  productBasedTaxEnabled,
+  availableTaxes,
+  availableTaxGroups,
+  extraFee: deliveryFee,
 });
 const cartSubtotal = cartTotals.subtotal;
 const cartTaxAmt = cartTotals.taxAmount;
 const cartTaxBreakdown = cartTotals.taxBreakdown || [];
 const cartTaxGroupName = cartTotals.taxGroupName || null;
 const cartTaxGroupId = cartTotals.taxGroupId || null;
+const cartHasProductWiseTax = Boolean(cartTotals.hasProductWiseTax);
 const cartEffectiveTaxPercentage = cartTotals.taxPercentage;
 const cartOriginalAmt = cartTotals.originalAmount;
 const cartRoundOffAmt = cartTotals.roundOffAmount;
@@ -1487,9 +1732,14 @@ const cartItemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
 const handlePlaceOrder = async (overridePaymentMethod) => {
   if (cart.length === 0) return;
-  if (!customer) {
+  const activeGuestSession = !isDelivery && !customer && isGuest && guestLoginEnabled;
+  if (!customer && !activeGuestSession) {
     setShowAuthModal(true);
-    setAuthError('Please sign in or register to place your order.');
+    setAuthError(
+      isDelivery
+        ? 'Guest checkout is not allowed. Please sign in or sign up to place your delivery order.'
+        : 'Please sign in or register to place your order.'
+    );
     return;
   }
 
@@ -1497,10 +1747,51 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
     ? overridePaymentMethod.trim()
     : selectedPaymentMethod;
 
-  const validPayment = paymentMethods.find((m) => m.name === effectivePayment);
+  // ── Food Delivery Flow: creates record ONLY in `delivery_orders` (status = Pending) ──
+  if (isDelivery) {
+    const cleanAddr = String(deliveryAddress || customer?.address || '').trim();
+    if (!cleanAddr) {
+      setOrderError('Delivery address is required before placing your order.');
+      return;
+    }
+
+    setIsPlacingOrder(true);
+    setOrderError('');
+    try {
+      const orderItemsPayload = cart.map((item) => buildOrderItemPayload(item));
+      const delPayload = {
+        business_id: businessId || null,
+        location_id: locationId ? Number(locationId) : null,
+        items: orderItemsPayload,
+        delivery_address: cleanAddr,
+        payment_method: effectivePayment || 'Cash on Delivery',
+      };
+      const data = await placeDeliveryOrder(delPayload, token);
+      if (data && data.success && data.order) {
+        setCart([]);
+        navigateTo('/orders');
+      } else {
+        setOrderError(data?.message || 'Failed to place delivery order.');
+      }
+    } catch (err) {
+      console.error('Delivery order placement error:', err);
+      setOrderError('Network error placing delivery order. Please try again.');
+    } finally {
+      setIsPlacingOrder(false);
+    }
+    return;
+  }
+
+  const selectableMethods = activeGuestSession
+    ? paymentMethods.filter((pm) => {
+        const txt = `${pm?.code || ''} ${pm?.name || ''}`.toLowerCase();
+        return !/customer.?credits?|customer.?points?/.test(txt) && !/^(credits?|points?)$/i.test(String(pm?.code || pm?.name || '').trim());
+      })
+    : paymentMethods;
+  const validPayment = selectableMethods.find((m) => m.name === effectivePayment);
   if (usesTakeawayPayment && !validPayment) {
     setOrderError(
-      paymentMethods.length === 0
+      selectableMethods.length === 0
         ? 'No payment methods are currently available for Smart Ordering. Please contact restaurant staff.'
         : 'Please select a valid payment method before placing your order.'
     );
@@ -1524,15 +1815,17 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
         business_id: businessId || null,
         location_id: locationId ? Number(locationId) : null,
         channel: 'Smart Ordering',
-        customer_id: customer?.id || null,
-        customer_name: customer?.name || null,
-        customer_phone: customer?.phone || null,
+        is_guest: activeGuestSession,
+        customer_id: activeGuestSession ? null : (customer?.id || null),
+        customer_name: activeGuestSession ? null : (customer?.name || null),
+        customer_phone: activeGuestSession ? null : (customer?.phone || null),
         payment_method: chosenPayment,
         items: orderItemsPayload,
         subtotal: cartSubtotal,
         tax_percentage: cartEffectiveTaxPercentage,
         tax_group_id: cartTaxGroupId,
         tax_amount: cartTaxAmt,
+        product_based_tax_enabled: productBasedTaxEnabled,
         original_amount: cartOriginalAmt,
         round_off_amount: cartRoundOffAmt,
         round_off_type: cartRoundOffType,
@@ -1543,7 +1836,7 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
         payment_status: 'Paid',
       };
 
-      const data = await submitTakeawayOrder(takeawayPayload, token);
+      const data = await submitTakeawayOrder(takeawayPayload, activeGuestSession ? '' : token);
 
       if (data.success && data.order) {
         const completedOrderPayload = {
@@ -1579,15 +1872,17 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
       table_name: tableInfo?.table_name || `Table ${tableId}`,
       floor_id: tableInfo?.floor_id || null,
       floor_name: tableInfo?.floor_name || 'Ground Floor',
-      customer_id: customer?.id || null,
-      customer_name: customer?.name || null,
-      customer_phone: customer?.phone || null,
+      is_guest: activeGuestSession,
+      customer_id: activeGuestSession ? null : (customer?.id || null),
+      customer_name: activeGuestSession ? null : (customer?.name || null),
+      customer_phone: activeGuestSession ? null : (customer?.phone || null),
       payment_method: validPayment ? validPayment.name : 'Cash',
       items: orderItemsPayload,
       subtotal: cartSubtotal,
       tax_percentage: cartEffectiveTaxPercentage,
       tax_group_id: cartTaxGroupId,
       tax_amount: cartTaxAmt,
+      product_based_tax_enabled: productBasedTaxEnabled,
       original_amount: cartOriginalAmt,
       round_off_amount: cartRoundOffAmt,
       round_off_type: cartRoundOffType,
@@ -1598,7 +1893,7 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
       ...(qrToken ? { qr_token: qrToken } : {}),
     };
 
-    const data = await submitTableOrder(tableId, payload, token);
+    const data = await submitTableOrder(tableId, payload, activeGuestSession ? '' : token);
 
     if (data.success && data.order) {
       setCart([]);
@@ -1630,7 +1925,7 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
 
 // ── 8. Auth & Profile Handlers ─────────────────────────
 
-const handleAuthSubmit = async ({ isRegister, name, phone, password }) => {
+const handleAuthSubmit = async ({ isRegister, name, phone, dob, email, address, password }) => {
   setAuthError('');
   setAuthSuccess('');
 
@@ -1642,7 +1937,8 @@ const handleAuthSubmit = async ({ isRegister, name, phone, password }) => {
     setAuthError('Please enter your full name.');
     return;
   }
-  if (settings.register_with_password && !password.trim()) {
+  const mustHavePassword = isDelivery || settings.register_with_password;
+  if (mustHavePassword && !String(password || '').trim()) {
     setAuthError('Please enter your password.');
     return;
   }
@@ -1654,6 +1950,10 @@ const handleAuthSubmit = async ({ isRegister, name, phone, password }) => {
       phone: phone.trim(),
       password: password ? password.trim() : undefined,
       name: name ? name.trim() : undefined,
+      ...(isRegister && dob ? { dob: dob.trim() } : {}),
+      ...(isRegister && email ? { email: email.trim() } : {}),
+      ...(isRegister && address ? { address: address.trim() } : {}),
+      ...(isDelivery ? { channel: 'delivery', require_password: true } : {}),
       business_id: businessId || tableInfo?.business_id || undefined,
       ...(locationId ? { location_id: Number(locationId) } : {}),
     };
@@ -1666,16 +1966,27 @@ const handleAuthSubmit = async ({ isRegister, name, phone, password }) => {
       return;
     }
 
+    if (isDelivery && isRegister) {
+      setAuthSuccess('Account created! Please enter your password above to log in.');
+      setAuthLoading(false);
+      return 'registered_needs_login';
+    }
+
     setCustomer(data.customer);
     setToken(data.token);
+    setIsGuest(false);
     localStorage.setItem('smart_ordering_customer', JSON.stringify(data.customer));
     localStorage.setItem('smart_ordering_token', data.token);
+    if (data.customer?.address && !deliveryAddress.trim()) {
+      setDeliveryAddress(String(data.customer.address));
+    }
+    try { sessionStorage.removeItem('smart_ordering_guest'); } catch { }
     setShowAuthModal(false);
 
     // Call sync settings API after login/register to store latest Tax, Round Off and Payment Mode
     await syncAppSettings();
 
-    if (!usesTakeawayPayment) {
+    if (!isDelivery && !usesTakeawayPayment) {
       checkActiveOrder();
     }
   } catch (err) {
@@ -1689,20 +2000,28 @@ const handleAuthSubmit = async ({ isRegister, name, phone, password }) => {
 const handleLogout = () => {
   setCustomer(null);
   setToken('');
+  setIsGuest(false);
   localStorage.removeItem('smart_ordering_customer');
   localStorage.removeItem('smart_ordering_token');
-  if (usesTakeawayPayment) {
+  try { sessionStorage.removeItem('smart_ordering_guest'); } catch { }
+  if (isDelivery) {
     navigateTo('/menu');
+  } else if (usesTakeawayPayment) {
+    navigateTo('/login');
   } else {
-    navigateTo(tableId ? '/menu' : '/');
+    navigateTo('/');
     checkActiveOrder();
   }
 };
 
 // ── 8b. Sign-Up & Login Page Handlers (/signup & /login) ──
 const handleRegisterSuccess = ({ phone, password }) => {
-  setAuthPrefill({ phone, password });
-  setAuthNotice('Registration successful! Please log in with your newly created credentials.');
+  setAuthPrefill({ phone, password: isDelivery ? '' : password });
+  setAuthNotice(
+    isDelivery
+      ? 'Registration successful! Please enter your password to log in.'
+      : 'Registration successful! Please log in with your newly created credentials.'
+  );
   navigateTo('/login');
 };
 
@@ -1719,15 +2038,61 @@ const handleGoToSignUp = () => {
 const handleLoginSuccess = async (loggedInCustomer, authToken) => {
   setCustomer(loggedInCustomer);
   setToken(authToken);
+  setIsGuest(false);
+  if (loggedInCustomer?.address && !deliveryAddress.trim()) {
+    setDeliveryAddress(String(loggedInCustomer.address));
+  }
   try {
     localStorage.setItem('smart_ordering_customer', JSON.stringify(loggedInCustomer));
     localStorage.setItem('smart_ordering_token', authToken);
+    sessionStorage.removeItem('smart_ordering_guest');
   } catch { }
 
   // Fetch and store latest Tax, Round Off and Payment Mode
   await syncAppSettings();
 
-  // Check if table or takeaway mode
+  if (isDelivery) {
+    setIsTakeaway(false);
+  } else if (tableId) {
+    setIsTakeaway(false);
+    try {
+      sessionStorage.setItem('smart_ordering_table_id', tableId);
+      sessionStorage.removeItem('smart_ordering_is_takeaway');
+    } catch { }
+  } else {
+    setIsTakeaway(true);
+    setTableInfo({ id: null, table_name: 'Takeaway', floor_name: 'Takeaway / Pickup' });
+    try {
+      sessionStorage.setItem('smart_ordering_is_takeaway', 'true');
+      sessionStorage.removeItem('smart_ordering_table_id');
+    } catch { }
+  }
+
+  setAuthNotice('');
+  if (!isDelivery && qrToken && tableId && !(await validateDynamicQrSession())) {
+    return;
+  }
+  navigateTo('/menu', { replace: true });
+};
+
+const handleGuestLogin = async () => {
+  if (isDelivery || !guestLoginEnabledRef.current) {
+    setShowAuthModal(true);
+    return;
+  }
+  setCustomer(null);
+  setToken('');
+  setIsGuest(true);
+  setShowAuthModal(false);
+  setAuthError('');
+  try {
+    localStorage.removeItem('smart_ordering_customer');
+    localStorage.removeItem('smart_ordering_token');
+    sessionStorage.setItem('smart_ordering_guest', 'true');
+  } catch { }
+
+  await syncAppSettings();
+
   if (tableId) {
     setIsTakeaway(false);
     try {
@@ -1747,13 +2112,14 @@ const handleLoginSuccess = async (loggedInCustomer, authToken) => {
   if (qrToken && tableId && !(await validateDynamicQrSession())) {
     return;
   }
-  // Route cleanly to /menu with NO table id or takeaway in the URL!
   navigateTo('/menu', { replace: true });
 };
 
-const tableNameDisplay = (viewMode === 'signup' || viewMode === 'login' || isTakeaway)
-  ? 'Takeaway'
-  : (tableInfo?.table_name || (tableId ? `Table ${tableId}` : 'Table —'));
+const tableNameDisplay = isDelivery
+  ? 'Food Delivery'
+  : (viewMode === 'signup' || viewMode === 'login' || isTakeaway)
+    ? 'Takeaway'
+    : (tableInfo?.table_name || (tableId ? `Table ${tableId}` : 'Table —'));
 
 // Group products by category when "All" is selected
 const groupedProducts = (() => {
@@ -1798,9 +2164,11 @@ return (
       tableId={tableId}
       tableNameDisplay={tableNameDisplay}
       customer={customer}
+      isGuest={!isDelivery && isGuest && !customer}
       isTakeaway={isTakeaway || effectiveViewMode === 'signup'}
+      isDelivery={isDelivery}
       onOpenAccount={() => {
-        if (customer) {
+        if (customer || (!isDelivery && isGuest && guestLoginEnabled)) {
           navigateTo('/account');
         } else {
           setShowAuthModal(true);
@@ -1836,7 +2204,7 @@ return (
               if (qrToken && !(await validateDynamicQrSession())) {
                 return;
               }
-    if (customer) {
+    if (customer || (isGuest && guestLoginEnabled)) {
       navigateTo('/menu');
               } else {
       navigateTo('/login');
@@ -1851,16 +2219,19 @@ return (
       landingImageUrl={landingImageUrl}
       logoUrl={logoUrl}
       isTakeaway={isTakeaway}
+      isDelivery={isDelivery}
       tableNameDisplay={tableNameDisplay}
-      registerWithPassword={settings.register_with_password}
+      registerWithPassword={isDelivery || settings.register_with_password}
+      guestLoginEnabled={guestLoginEnabled}
       initialPhone={authPrefill.phone}
       initialPassword={authPrefill.password}
       registrationNotice={authNotice}
       businessId={businessId}
       locationId={locationId}
       onLoginSuccess={handleLoginSuccess}
+      onGuestLogin={handleGuestLogin}
       onGoToSignUp={handleGoToSignUp}
-      onBackToLanding={() => navigateTo('/')}
+      onBackToLanding={() => navigateTo(isDelivery ? '/menu' : '/')}
     />
   </main>
 ) : (
@@ -1870,22 +2241,23 @@ return (
       <SignUpView
         businessId={businessId}
         locationId={locationId}
-        registerWithPassword={settings.register_with_password}
+        registerWithPassword={isDelivery || settings.register_with_password}
+        isDelivery={isDelivery}
         onRegisterSuccess={handleRegisterSuccess}
         onGoToLogin={handleGoToLogin}
       />
     )}
 
     {/* State 0: No Table Specified / Base QR Scan Only Screen */}
-    {viewMode === 'no_table' && !isTakeaway && <NoTableScanView />}
+    {viewMode === 'no_table' && !isTakeaway && !isDelivery && <NoTableScanView />}
 
     {/* State 0b: Table is Reserved */}
-    {viewMode === 'table_reserved' && !isTakeaway && !activeOrder && (
+    {viewMode === 'table_reserved' && !isTakeaway && !isDelivery && !activeOrder && (
       <TableReservedView tableNameDisplay={tableNameDisplay} />
     )}
 
     {/* State 1: Table Occupied */}
-    {viewMode === 'table_occupied' && !isTakeaway && !customer && (
+    {viewMode === 'table_occupied' && !isTakeaway && !isDelivery && !customer && (
       <TableOccupiedView
         tableNameDisplay={tableNameDisplay}
         onOpenLogin={() => setShowAuthModal(true)}
@@ -1893,7 +2265,7 @@ return (
     )}
 
     {/* State 2: Current Order */}
-    {viewMode === 'current_order' && !isTakeaway && activeOrder && (
+    {viewMode === 'current_order' && !isTakeaway && !isDelivery && activeOrder && (
       <CurrentOrderView
         tableNameDisplay={tableNameDisplay}
         activeOrder={activeOrder}
@@ -1905,9 +2277,9 @@ return (
     {(viewMode === 'menu' || viewMode === 'menu_continue') && (
       <MenuOrderingView
         key={`menu-page-${viewMode}`}
-        activeOrder={activeOrder}
+        activeOrder={isDelivery ? null : activeOrder}
         config={headlineConfig}
-        banners={displayAssets?.banner_images || []}
+        banners={activeBanners}
         categories={categories}
         selectedCategory={selectedCategory}
         onSelectCategory={setSelectedCategory}
@@ -1922,8 +2294,9 @@ return (
         getProductCartQty={getProductCartQty}
         onAddToCart={handleAddToCart}
         onUpdateCartQty={handleUpdateCartQty}
-        onOpenModifierModal={setModifierModalItem}
-        onOpenComboModal={setComboModalItem}
+        onOpenModifierModal={handleGuardedModifierModal}
+        onOpenComboModal={handleGuardedComboModal}
+        onOpenVariationModal={handleGuardedVariationModal}
         onViewActiveOrder={() => navigateTo('/order')}
         cartCount={cartItemCount}
         cartTotal={cartGrandTotal}
@@ -1941,10 +2314,16 @@ return (
         businessId={businessId}
         locationId={locationId}
         isTakeaway={isTakeaway}
+        isDelivery={isDelivery}
+        deliveryFee={deliveryFee}
+        deliveryAddress={deliveryAddress}
+        onDeliveryAddressChange={setDeliveryAddress}
         useTakeawayPaymentFlow={usesTakeawayPayment}
         tableNameDisplay={tableNameDisplay}
-        activeOrder={activeOrder}
+        activeOrder={isDelivery ? null : activeOrder}
         customer={customer}
+        isGuest={!isDelivery && isGuest && !customer}
+        guestLoginEnabled={guestLoginEnabled}
         cart={cart}
         cartSubtotal={cartSubtotal}
         cartTaxAmt={cartTaxAmt}
@@ -1957,6 +2336,10 @@ return (
         cartGrandTotal={cartGrandTotal}
         taxGroupName={cartTaxGroupName}
         taxPercentage={cartEffectiveTaxPercentage}
+        productBasedTaxEnabled={productBasedTaxEnabled}
+        hasProductWiseTax={cartHasProductWiseTax}
+        availableTaxes={availableTaxes}
+        availableTaxGroups={availableTaxGroups}
         paymentMethods={paymentMethods}
         selectedPaymentMethod={selectedPaymentMethod}
         onSelectPaymentMethod={setSelectedPaymentMethod}
@@ -1971,8 +2354,9 @@ return (
         recommendedProducts={recommendedProducts}
         recommendedProductsEnabled={recommendedProductsEnabled}
         onAddToCart={handleAddToCart}
-        onOpenModifierModal={setModifierModalItem}
-        onOpenComboModal={setComboModalItem}
+        onOpenModifierModal={handleGuardedModifierModal}
+        onOpenComboModal={handleGuardedComboModal}
+        onOpenVariationModal={handleGuardedVariationModal}
       />
     )}
 
@@ -1981,40 +2365,58 @@ return (
       <AccountView
         key="account-page-view"
         customer={customer}
+        isGuest={!isDelivery && isGuest && !customer}
         token={token}
         tableNameDisplay={tableNameDisplay}
         tableId={tableId}
         businessId={businessId}
         locationId={locationId}
-        isTakeaway={isTakeaway}
+        isTakeaway={isTakeaway || isDelivery}
         onLogout={handleLogout}
+        onOpenAuth={() => setShowAuthModal(true)}
         onUpdateCustomer={(updated) => {
           setCustomer(updated);
           localStorage.setItem('smart_ordering_customer', JSON.stringify(updated));
+          if (updated?.address) {
+            setDeliveryAddress(String(updated.address));
+          }
         }}
         onBackToMenu={() => navigateTo('/menu')}
       />
     )}
 
-    {/* State 5b: Customer Order History View */}
+    {/* State 5b: Customer Order / Delivery History View */}
     {viewMode === 'orders' && (
-      <OrdersView
-        key="orders-page-view"
-        customer={customer}
-        token={token}
-        businessId={businessId}
-        locationId={locationId}
-        tableNameDisplay={tableNameDisplay}
-        onOpenAuth={() => setShowAuthModal(true)}
-        onBackToMenu={() => navigateTo('/menu')}
-        onViewActiveOrder={(ord) => {
-          if (!usesTakeawayPayment && activeOrder && activeOrder.id === ord.id) {
-            navigateTo('/order');
-          } else {
-            navigateTo('/menu');
-          }
-        }}
-      />
+      isDelivery ? (
+        <DeliveryHistoryView
+          key="delivery-history-view"
+          customer={customer}
+          token={token}
+          businessId={businessId}
+          locationId={locationId}
+          onOpenAuth={() => setShowAuthModal(true)}
+          onBackToMenu={() => navigateTo('/menu')}
+        />
+      ) : (
+        <OrdersView
+          key="orders-page-view"
+          customer={customer}
+          isGuest={isGuest && !customer}
+          token={token}
+          businessId={businessId}
+          locationId={locationId}
+          tableNameDisplay={tableNameDisplay}
+          onOpenAuth={() => setShowAuthModal(true)}
+          onBackToMenu={() => navigateTo('/menu')}
+          onViewActiveOrder={(ord) => {
+            if (!usesTakeawayPayment && activeOrder && activeOrder.id === ord.id) {
+              navigateTo('/order');
+            } else {
+              navigateTo('/menu');
+            }
+          }}
+        />
+      )
     )}
 
     {/* State 6: Takeaway Order Completed Success View */}
@@ -2035,10 +2437,10 @@ return (
   </main>
 )}
 
-{/* ── FIXED BOTTOM NAVIGATION (Menu | Cart | Account) ── */ }
+{/* ── FIXED BOTTOM NAVIGATION (Menu | Cart | History/Orders | Account) ── */ }
     {!isValidatingQr &&
       !qrExpired &&
-      (tableId || isTakeaway) &&
+      (tableId || isTakeaway || isDelivery) &&
       effectiveViewMode !== 'landing' &&
       effectiveViewMode !== 'table_available' &&
       effectiveViewMode !== 'no_table' &&
@@ -2049,14 +2451,15 @@ return (
         <BottomNav
           currentView={viewMode}
           cartItemCount={cartItemCount}
-          hasActiveOrder={!usesTakeawayPayment && !!activeOrder}
+          hasActiveOrder={!isDelivery && !usesTakeawayPayment && !!activeOrder}
+          isDelivery={isDelivery}
           onNavigateMenu={() => {
             navigateTo('/menu');
           }}
           onNavigateCart={() => {
             if (cart.length > 0) {
               navigateTo('/cart');
-            } else if (!usesTakeawayPayment && activeOrder) {
+            } else if (!isDelivery && !usesTakeawayPayment && activeOrder) {
               navigateTo('/order');
             } else {
               navigateTo('/cart');
@@ -2066,7 +2469,7 @@ return (
             navigateTo('/orders');
           }}
           onNavigateAccount={() => {
-            if (customer) {
+            if (customer || (!isDelivery && isGuest && guestLoginEnabled)) {
               navigateTo('/account');
             } else {
               setShowAuthModal(true);
@@ -2098,11 +2501,42 @@ return (
 }
 
 {
+  variationModalItem && (
+    <VariationModal
+      product={variationModalItem}
+      onClose={() => setVariationModalItem(null)}
+      onSelectVariation={(prod, selectedVar) => {
+        setVariationModalItem(null);
+        const hasModSets =
+          Array.isArray(prod.modifier_sets) && prod.modifier_sets.length > 0;
+        const hasLegacyMods =
+          prod.product_type === 'modifier' &&
+          Array.isArray(prod.modifiers) &&
+          prod.modifiers.length > 0;
+        if (hasModSets || hasLegacyMods) {
+          setModifierModalItem({
+            ...prod,
+            price: selectedVar.price,
+            _selectedVariation: selectedVar,
+          });
+        } else {
+          handleAddToCart(prod, { selectedVariation: selectedVar });
+        }
+      }}
+    />
+  )
+}
+
+{
   showAuthModal && (
     <AuthModal
       tableNameDisplay={tableNameDisplay}
-      registerWithPassword={settings.register_with_password}
+      registerWithPassword={isDelivery || settings.register_with_password}
+      guestLoginEnabled={guestLoginEnabled}
+      isDelivery={isDelivery}
+      isGuest={!isDelivery && isGuest && !customer}
       onAuthSubmit={handleAuthSubmit}
+      onGuestLogin={handleGuestLogin}
       authLoading={authLoading}
       authError={authError}
       authSuccess={authSuccess}

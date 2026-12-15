@@ -173,6 +173,15 @@ function SidebarIcon({ id }) {
           <circle cx="12" cy="7" r="4" />
         </svg>
       );
+    case 'truck':
+      return (
+        <svg viewBox="0 0 24 24">
+          <rect x="1" y="3" width="15" height="13" rx="1" />
+          <polygon points="16 8 20 8 23 11 23 16 16 16 16 8" />
+          <circle cx="5.5" cy="18.5" r="2.5" />
+          <circle cx="18.5" cy="18.5" r="2.5" />
+        </svg>
+      );
     case 'logout':
       return (
         <svg viewBox="0 0 24 24">
@@ -237,6 +246,8 @@ const SIDEBAR_ITEMS = [
     children: [
       { key: 'categories', label: 'Category Management', icon: 'folder' },
       { key: 'products', label: 'Product Inventory', icon: 'box' },
+      { key: 'variations', label: 'Create Variation', icon: 'sliders' },
+      { key: 'variation-products', label: 'Add Variation Product', icon: 'layers' },
       { key: 'modifiers', label: 'Add Modifier', icon: 'sliders' },
       { key: 'modifier-sets', label: 'Modifier Set', icon: 'layers' },
     ],
@@ -253,6 +264,17 @@ const SIDEBAR_ITEMS = [
     children: [
       { key: 'sales-commission', label: 'Business Sales Commission Configuration', icon: 'sliders' },
       { key: 'commission-groups', label: 'Commission Groups', icon: 'layers' },
+    ],
+  },
+  {
+    key: 'food-delivery',
+    label: 'Food Delivery',
+    icon: 'truck',
+    color: 'icon-green',
+    defaultOpen: false,
+    children: [
+      { key: 'delivery-partners', label: 'Delivery Partners', icon: 'users' },
+      { key: 'delivery-config', label: 'Delivery Configurations', icon: 'sliders' },
     ],
   },
   { key: 'users', label: 'Users', icon: 'users', color: 'icon-gray' },

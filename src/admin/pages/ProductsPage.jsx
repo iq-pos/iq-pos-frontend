@@ -42,6 +42,7 @@ import {
   useAdminFeedback,
 } from '../adminUi';
 import ProductExcelBulkModal from '../components/ProductExcelBulkModal';
+import ProductVariationBuilder from '../components/ProductVariationBuilder';
 import './ProductsPage.css';
 
 const PRODUCT_TYPES = [
@@ -74,6 +75,34 @@ function normalizeDaysList(raw) {
 function normalizeDaysCsv(raw) {
   const list = normalizeDaysList(raw);
   return list.length ? list.join(',') : null;
+}
+
+function parseBoolFlag(v) {
+  return v === true || v === 1 || v === '1' || v === 'true';
+}
+
+function formatPctCompact(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '0';
+  return String(parseFloat(n.toFixed(4)));
+}
+
+function resolveProductTaxLabel(p, taxes = [], taxGroups = []) {
+  if (!parseBoolFlag(p?.product_tax_enabled)) return '';
+  const pct = p?.product_tax_percentage != null ? Number(p.product_tax_percentage) : 0;
+  const pctStr = Number.isFinite(pct) ? `${formatPctCompact(pct)}%` : '0%';
+  if (p?.product_tax_type === 'tax' && p?.product_tax_id) {
+    const tx = taxes.find((t) => Number(t.id) === Number(p.product_tax_id));
+    return `${p.product_tax_name || tx?.name || 'Tax'} (${pctStr})`;
+  }
+  if (p?.product_tax_type === 'tax_group' && p?.product_tax_group_id) {
+    const grp = taxGroups.find((g) => Number(g.id) === Number(p.product_tax_group_id));
+    return `${p.product_tax_name || grp?.name || 'Tax Group'} (${pctStr})`;
+  }
+  if (Number.isFinite(pct) && pct === 0) {
+    return p?.product_tax_name ? `${p.product_tax_name} (0% Exempt)` : 'Exempt (0%)';
+  }
+  return p?.product_tax_name ? `${p.product_tax_name} (${pctStr})` : `Custom (${pctStr})`;
 }
 
 function toYmdValue(raw) {
@@ -209,12 +238,22 @@ function emptyProduct(productType = 'normal') {
     product_type: productType === 'combo' ? 'combo' : 'normal',
     combo_item_ids: [],
     _combo_items: [],
+    has_variations: 'false',
+    variation_attributes: [],
+    variation_option_ids: {},
+    variations: [],
     serving_start_date: '',
     serving_end_date: '',
     serving_start_time: '',
     serving_end_time: '',
     serving_days: '',
     serving_sequence: '',
+    product_tax_enabled: 'false',
+    product_tax_type: 'custom',
+    product_tax_id: '',
+    product_tax_group_id: '',
+    product_tax_name: '',
+    product_tax_percentage: '',
     _uploading: 0,
   };
 }
@@ -233,6 +272,33 @@ function fromApiProduct(row) {
     price: ci.price,
     category_name: ci.category_name || '',
   }));
+  const varAttrs = Array.isArray(row.variation_attributes)
+    ? row.variation_attributes.map((a, idx) => ({
+        attribute_id: Number(a.attribute_id ?? a.id),
+        name: a.name || '',
+        display_order: a.display_order ?? idx,
+      }))
+    : [];
+  const varOptMap = {};
+  (row.variation_attributes || []).forEach((a) => {
+    const aid = Number(a.attribute_id ?? a.id);
+    if (aid > 0) {
+      varOptMap[aid] = (a.options || []).map((o) => Number(o.option_id ?? o.id)).filter((x) => x > 0);
+    }
+  });
+  const varsList = Array.isArray(row.variations)
+    ? row.variations.map((v) => ({
+        ...v,
+        sku: v.sku || '',
+        barcode: v.barcode || '',
+        price: v.price !== null && v.price !== undefined ? String(v.price) : '0',
+        track_stock: Boolean(v.track_stock),
+        stock: v.track_stock && v.stock !== null && v.stock !== undefined ? String(v.stock) : '0',
+        status: v.status === 'Inactive' ? 'Inactive' : 'Active',
+        stock_status: v.stock_status === 'OutOfStock' ? 'OutOfStock' : 'InStock',
+      }))
+    : [];
+  const hasVars = parseBoolFlag(row.has_variations) || varsList.length > 0;
   return {
     name: row.name || '',
     price: row.price === null || row.price === undefined ? '' : String(row.price),
@@ -249,6 +315,10 @@ function fromApiProduct(row) {
     product_type: row.product_type === 'combo' ? 'combo' : 'normal',
     combo_item_ids: comboItems.map((c) => c.id),
     _combo_items: comboItems,
+    has_variations: hasVars ? 'true' : 'false',
+    variation_attributes: varAttrs,
+    variation_option_ids: varOptMap,
+    variations: varsList,
     serving_start_date: toYmdValue(row.serving_start_date),
     serving_end_date: toYmdValue(row.serving_end_date),
     serving_start_time: toTimeInputValue(row.serving_start_time),
@@ -256,11 +326,26 @@ function fromApiProduct(row) {
     serving_days: normalizeDaysList(row.serving_days).join(','),
     serving_sequence:
       row.serving_sequence === null || row.serving_sequence === undefined ? '' : String(row.serving_sequence),
+    product_tax_enabled: parseBoolFlag(row.product_tax_enabled) ? 'true' : 'false',
+    product_tax_type:
+      row.product_tax_type ||
+      (row.product_tax_group_id ? 'tax_group' : row.product_tax_id ? 'tax' : 'custom'),
+    product_tax_id:
+      row.product_tax_id != null && Number(row.product_tax_id) > 0 ? String(row.product_tax_id) : '',
+    product_tax_group_id:
+      row.product_tax_group_id != null && Number(row.product_tax_group_id) > 0
+        ? String(row.product_tax_group_id)
+        : '',
+    product_tax_name: row.product_tax_name || '',
+    product_tax_percentage:
+      row.product_tax_percentage !== null && row.product_tax_percentage !== undefined
+        ? String(row.product_tax_percentage)
+        : '',
     _uploading: 0,
   };
 }
 
-function validateProductDraft(d) {
+function validateProductDraft(d, { productBasedTaxAllowed = false } = {}) {
   const errors = [];
   if (!String(d.name || '').trim()) errors.push('Product name is required.');
   const priceText = String(d.price ?? '').trim();
@@ -281,6 +366,22 @@ function validateProductDraft(d) {
   if (d.product_type === 'combo' && !(d.combo_item_ids || []).length) {
     errors.push('Select at least one product for the combo.');
   }
+  if (d.product_type !== 'combo' && parseBoolFlag(d.has_variations)) {
+    const vList = Array.isArray(d.variations) ? d.variations : [];
+    if (vList.length === 0) {
+      errors.push('Generate at least one product variation combination or disable Variations.');
+    } else {
+      vList.forEach((v) => {
+        const vp = Number(v.price);
+        if (!Number.isFinite(vp) || vp < 0) {
+          errors.push(`Variation "${v.combination_label}": Valid non-negative price is required.`);
+        }
+        if (!String(v.sku || '').trim() && !String(v.barcode || '').trim()) {
+          errors.push(`Variation "${v.combination_label}": Enter a unique SKU or Barcode.`);
+        }
+      });
+    }
+  }
   const sDate = String(d.serving_start_date || '').trim();
   const eDate = String(d.serving_end_date || '').trim();
   if (sDate && eDate && sDate > eDate) {
@@ -290,10 +391,28 @@ function validateProductDraft(d) {
   if (seqStr !== '' && (!/^-?\d+$/.test(seqStr) || parseInt(seqStr, 10) < 0)) {
     errors.push('Serving sequence must be a whole number of zero or more.');
   }
+  if (productBasedTaxAllowed && parseBoolFlag(d.product_tax_enabled)) {
+    const ptType = String(d.product_tax_type || 'custom').trim();
+    if (ptType === 'tax') {
+      if (!d.product_tax_id || !(parseInt(d.product_tax_id, 10) > 0)) {
+        errors.push('Select an existing tax rate for Product-Based Tax.');
+      }
+    } else if (ptType === 'tax_group') {
+      if (!d.product_tax_group_id || !(parseInt(d.product_tax_group_id, 10) > 0)) {
+        errors.push('Select an existing tax group for Product-Based Tax.');
+      }
+    } else {
+      const pctStr = String(d.product_tax_percentage ?? '').trim();
+      const pctNum = pctStr === '' ? NaN : Number(pctStr);
+      if (pctStr === '' || !Number.isFinite(pctNum) || pctNum < 0 || pctNum > 100) {
+        errors.push('Product-Based Tax percentage must be a number between 0 and 100.');
+      }
+    }
+  }
   return errors;
 }
 
-function toProductPayload(d) {
+function toProductPayload(d, { includeProductTax = false } = {}) {
   const isTracked = d.track_stock === true || d.track_stock === 'true';
   const isLabelEnabled =
     d.label_printer_enabled === true ||
@@ -324,6 +443,50 @@ function toProductPayload(d) {
   };
   if (body.product_type === 'combo') {
     body.combo_item_ids = (d.combo_item_ids || []).map((id) => parseInt(id, 10)).filter((id) => !Number.isNaN(id));
+  } else if (parseBoolFlag(d.has_variations)) {
+    body.has_variations = true;
+    body.variation_attributes = (d.variation_attributes || []).map((a, idx) => ({
+      attribute_id: Number(a.attribute_id ?? a.id),
+      display_order: idx,
+    }));
+    body.variations = (d.variations || []).map((v) => ({
+      ...(v.id ? { id: Number(v.id) } : {}),
+      sku: String(v.sku || '').trim() || null,
+      barcode: String(v.barcode || '').trim() || null,
+      price: Number(v.price) || 0,
+      track_stock: Boolean(v.track_stock),
+      stock: Boolean(v.track_stock) ? Math.max(0, parseInt(v.stock, 10) || 0) : 0,
+      stock_status: Boolean(v.track_stock) && (parseInt(v.stock, 10) || 0) <= 0 ? 'OutOfStock' : 'InStock',
+      status: v.status === 'Inactive' ? 'Inactive' : 'Active',
+      is_default: Boolean(v.is_default),
+      options: (v.options || []).map((o) => ({
+        attribute_id: Number(o.attribute_id),
+        option_id: Number(o.option_id),
+      })),
+    }));
+  } else {
+    body.has_variations = false;
+  }
+  if (includeProductTax) {
+    if (parseBoolFlag(d.product_tax_enabled)) {
+      const ptType = d.product_tax_type === 'tax_group' ? 'tax_group' : d.product_tax_type === 'tax' ? 'tax' : 'custom';
+      const pctRaw = String(d.product_tax_percentage ?? '').trim();
+      const pctVal = pctRaw === '' ? 0 : Number(pctRaw);
+      body.product_tax_enabled = true;
+      body.product_tax_type = ptType;
+      body.product_tax_id = ptType === 'tax' && d.product_tax_id ? parseInt(d.product_tax_id, 10) : null;
+      body.product_tax_group_id =
+        ptType === 'tax_group' && d.product_tax_group_id ? parseInt(d.product_tax_group_id, 10) : null;
+      body.product_tax_name = String(d.product_tax_name || '').trim() || null;
+      body.product_tax_percentage = Number.isFinite(pctVal) ? pctVal : 0;
+    } else {
+      body.product_tax_enabled = false;
+      body.product_tax_type = null;
+      body.product_tax_id = null;
+      body.product_tax_group_id = null;
+      body.product_tax_name = null;
+      body.product_tax_percentage = null;
+    }
   }
   return body;
 }
@@ -335,6 +498,14 @@ function masterFieldsSnapshot(payload = {}) {
         .filter((n) => !Number.isNaN(n))
         .sort((a, b) => a - b)
     : [];
+  const varMasterMeta = (payload.variations || [])
+    .map((v) => ({
+      id: v.id || null,
+      sku: v.sku || null,
+      barcode: v.barcode || null,
+      options: (v.options || []).map((o) => `${o.attribute_id}:${o.option_id}`).join('|'),
+    }))
+    .sort((a, b) => a.options.localeCompare(b.options));
   return JSON.stringify({
     name: payload.name || '',
     subtitle: payload.subtitle || null,
@@ -345,6 +516,9 @@ function masterFieldsSnapshot(payload = {}) {
     image_url: payload.image_url || null,
     product_type: payload.product_type === 'combo' ? 'combo' : 'normal',
     combo_item_ids: comboIds,
+    has_variations: Boolean(payload.has_variations),
+    variation_attributes: (payload.variation_attributes || []).map((a) => Number(a.attribute_id)),
+    var_master_meta: varMasterMeta,
   });
 }
 
@@ -366,7 +540,7 @@ async function uploadProductImageFile(file) {
   return payload.path || normalizeImageUrl(payload.imageUrl) || '';
 }
 
-export default function ProductsPage() {
+export default function ProductsPage({ onNavigate }) {
   const { toast, confirm } = useAdminFeedback();
   const { locations, activeLocations, version: locVersion, writeLocationId } = useAdminLocation();
 
@@ -379,6 +553,12 @@ export default function ProductsPage() {
   const [categoryId, setCategoryId] = useState('');
   const [loading, setLoading] = useState(true);
   const [counts, setCounts] = useState({ total: 0, normal: '…', combo: '…' });
+  const [productTaxMeta, setProductTaxMeta] = useState({
+    allowed: false,
+    locationEnabled: false,
+    taxes: [],
+    taxGroups: [],
+  });
   const limit = 20;
 
   // Single modal & multi-location edit/add selectors
@@ -409,13 +589,29 @@ export default function ProductsPage() {
   const [bulkErrModal, setBulkErrModal] = useState({ open: false, problems: [] });
   const [excelUploadOpen, setExcelUploadOpen] = useState(false);
 
+  const loadTaxMeta = async (targetLocId = null) => {
+    try {
+      const opts = targetLocId ? { locationId: targetLocId } : undefined;
+      const res = await AdminApi.get('/api/taxes', opts);
+      if (!res) return;
+      setProductTaxMeta({
+        allowed: Boolean(res.product_based_tax_allowed),
+        locationEnabled: Boolean(res.product_based_tax_enabled),
+        taxes: Array.isArray(res.taxes) ? res.taxes : [],
+        taxGroups: Array.isArray(res.tax_groups) ? res.tax_groups : [],
+      });
+    } catch {
+      /* ignore tax meta lookup failure */
+    }
+  };
+
   const load = async (targetPage = page, targetCat = categoryId, targetSearch = search) => {
     setLoading(true);
     try {
       const catParam = targetCat ? encodeURIComponent(targetCat) : 'all';
       let url = `/api/category-products?category_id=${catParam}&page=${targetPage}&limit=${limit}`;
       if (targetSearch.trim()) url += `&search=${encodeURIComponent(targetSearch.trim())}`;
-      const res = await AdminApi.get(url);
+      const [res] = await Promise.all([AdminApi.get(url), loadTaxMeta()]);
       setCategories(res.categories || []);
       setProducts(res.products || []);
       const pg = res.pagination || {};
@@ -552,7 +748,7 @@ export default function ProductsPage() {
 
   const handleSaveSingle = async (e) => {
     e?.preventDefault();
-    const errs = validateProductDraft(draft);
+    const errs = validateProductDraft(draft, { productBasedTaxAllowed: productTaxMeta.allowed });
     const chosenLocs = addingProductLocIds?.length ? addingProductLocIds : locationIds;
     if (!editingProductLoc && (!chosenLocs || chosenLocs.length === 0)) {
       errs.push('Please select at least one business location.');
@@ -564,7 +760,7 @@ export default function ProductsPage() {
     setModalErrs([]);
     setSaving(true);
     try {
-      const fullPayload = toProductPayload(draft);
+      const fullPayload = toProductPayload(draft, { includeProductTax: productTaxMeta.allowed });
       let payload = fullPayload;
       let reqOpts;
       if (editingId && editingProductLoc) {
@@ -590,6 +786,30 @@ export default function ProductsPage() {
             serving_end_time: fullPayload.serving_end_time,
             serving_days: fullPayload.serving_days,
             serving_sequence: fullPayload.serving_sequence,
+            ...(productTaxMeta.allowed
+              ? {
+                  product_tax_enabled: fullPayload.product_tax_enabled,
+                  product_tax_type: fullPayload.product_tax_type,
+                  product_tax_id: fullPayload.product_tax_id,
+                  product_tax_group_id: fullPayload.product_tax_group_id,
+                  product_tax_name: fullPayload.product_tax_name,
+                  product_tax_percentage: fullPayload.product_tax_percentage,
+                }
+              : {}),
+            ...(Array.isArray(fullPayload.variations)
+              ? {
+                  variation_locations: fullPayload.variations
+                    .filter((v) => v.id)
+                    .map((v) => ({
+                      variation_id: v.id,
+                      price: v.price,
+                      stock: v.stock,
+                      track_stock: v.track_stock,
+                      stock_status: v.stock_status,
+                      status: v.status,
+                    })),
+                }
+              : {}),
           };
         }
         reqOpts = { locationId: editingProductLoc.id };
@@ -663,7 +883,7 @@ export default function ProductsPage() {
     }
     const problems = [];
     bulkRows.forEach((row, index) => {
-      const errs = validateProductDraft(row);
+      const errs = validateProductDraft(row, { productBasedTaxAllowed: productTaxMeta.allowed });
       if (errs.length) problems.push({ index, errors: errs });
     });
     if (problems.length) {
@@ -676,7 +896,7 @@ export default function ProductsPage() {
     setBulkProgress({ show: true, done: 0, total: totalCount });
 
     const payloads = bulkRows.map((row) => ({
-      ...toProductPayload(row),
+      ...toProductPayload(row, { includeProductTax: productTaxMeta.allowed }),
       location_ids: chosenBulkLocs,
     }));
     let failedIndices = [];
@@ -850,6 +1070,15 @@ export default function ProductsPage() {
           <button type="button" className="adm-btn adm-btn-secondary" onClick={() => setBulkTypeOpen(true)}>
             <FiLayers /> Bulk Add
           </button>
+          {onNavigate ? (
+            <button
+              type="button"
+              className="adm-btn adm-btn-secondary"
+              onClick={() => onNavigate('variation-products')}
+            >
+              <FiLayers /> Add Variation Product
+            </button>
+          ) : null}
           <button type="button" className="adm-btn adm-btn-primary" onClick={() => openSingleModal(null)}>
             <FiPlus /> Add Product
           </button>
@@ -995,6 +1224,23 @@ export default function ProductsPage() {
                           {isLabelEnabled ? (
                             <span className="adm-badge adm-badge-blue" title="USB Label Printing Enabled">
                               Label ON
+                            </span>
+                          ) : null}
+                          {Array.isArray(p.variations) && p.variations.length > 0 ? (
+                            <span className="adm-badge adm-badge-purple" title="Product has attribute variations">
+                              {p.variations.length} Variations
+                            </span>
+                          ) : null}
+                          {parseBoolFlag(p.product_tax_enabled) ? (
+                            <span
+                              className={`adm-badge ${productTaxMeta.locationEnabled ? 'adm-badge-green' : 'adm-badge-gray'}`}
+                              title={
+                                productTaxMeta.locationEnabled
+                                  ? 'Product-Based Tax Active'
+                                  : 'Product-Based Tax configured (Enable toggle in Business Settings to apply)'
+                              }
+                            >
+                              Tax: {resolveProductTaxLabel(p, productTaxMeta.taxes, productTaxMeta.taxGroups)}
                             </span>
                           ) : null}
                         </div>
@@ -1317,6 +1563,141 @@ export default function ProductsPage() {
               />
             </div>
 
+            {productTaxMeta.allowed ? (
+              <div
+                style={{
+                  marginBottom: 14,
+                  padding: 12,
+                  borderRadius: 10,
+                  border: '1px solid #e2e8f0',
+                  background: '#f8fafc',
+                }}
+              >
+                <AdminSwitch
+                  checked={draft.product_tax_enabled === 'true'}
+                  activeText="Enabled"
+                  inactiveText="Disabled"
+                  label="Product-Based Tax"
+                  description="Default OFF. When enabled, uses only this product's tax instead of global Tax Group / Overall Tax."
+                  onChange={(checked) =>
+                    setDraft((p) => ({
+                      ...p,
+                      product_tax_enabled: checked ? 'true' : 'false',
+                      product_tax_type: p.product_tax_type || 'custom',
+                    }))
+                  }
+                />
+                {!productTaxMeta.locationEnabled ? (
+                  <div style={{ fontSize: 12, color: '#b45309', marginTop: 6 }}>
+                    Note: Location Product-Based Tax switch is currently OFF in Business Settings.
+                  </div>
+                ) : null}
+                {draft.product_tax_enabled === 'true' ? (
+                  <div className="prd-field-grid" style={{ marginTop: 12 }}>
+                    <div className="adm-field" style={{ marginBottom: 0 }}>
+                      <label className="adm-label">Tax Source Type</label>
+                      <AdminSelect
+                        value={draft.product_tax_type || 'custom'}
+                        onChange={(val) =>
+                          setDraft((p) => ({
+                            ...p,
+                            product_tax_type: val,
+                            product_tax_id: '',
+                            product_tax_group_id: '',
+                          }))
+                        }
+                        options={[
+                          { value: 'custom', label: 'Custom Percentage' },
+                          { value: 'tax', label: 'Existing Individual Tax' },
+                          { value: 'tax_group', label: 'Existing Tax Group' },
+                        ]}
+                      />
+                    </div>
+                    {draft.product_tax_type === 'tax' ? (
+                      <div className="adm-field" style={{ marginBottom: 0 }}>
+                        <label className="adm-label">Select Existing Tax *</label>
+                        <AdminSelect
+                          value={draft.product_tax_id || ''}
+                          onChange={(val) => {
+                            const tx = productTaxMeta.taxes.find((t) => String(t.id) === String(val));
+                            setDraft((p) => ({
+                              ...p,
+                              product_tax_id: val,
+                              product_tax_name: tx?.name || '',
+                              product_tax_percentage: tx?.percentage != null ? String(tx.percentage) : '',
+                            }));
+                          }}
+                          options={[
+                            { value: '', label: 'Select Tax Rate…' },
+                            ...productTaxMeta.taxes
+                              .filter((t) => t.status !== 'Inactive' || String(t.id) === String(draft.product_tax_id))
+                              .map((t) => ({
+                                value: String(t.id),
+                                label: `${t.name} (${formatPctCompact(t.percentage)}%)${t.status === 'Inactive' ? ' [Inactive]' : ''}`,
+                              })),
+                          ]}
+                        />
+                      </div>
+                    ) : draft.product_tax_type === 'tax_group' ? (
+                      <div className="adm-field" style={{ marginBottom: 0 }}>
+                        <label className="adm-label">Select Existing Tax Group *</label>
+                        <AdminSelect
+                          value={draft.product_tax_group_id || ''}
+                          onChange={(val) => {
+                            const grp = productTaxMeta.taxGroups.find((g) => String(g.id) === String(val));
+                            const gp = grp ? (grp.total_percentage ?? grp.percentage) : null;
+                            setDraft((p) => ({
+                              ...p,
+                              product_tax_group_id: val,
+                              product_tax_name: grp?.name || '',
+                              product_tax_percentage: gp != null ? String(gp) : '',
+                            }));
+                          }}
+                          options={[
+                            { value: '', label: 'Select Tax Group…' },
+                            ...productTaxMeta.taxGroups
+                              .filter(
+                                (g) => g.status !== 'Inactive' || String(g.id) === String(draft.product_tax_group_id),
+                              )
+                              .map((g) => ({
+                                value: String(g.id),
+                                label: `${g.name} (${formatPctCompact(g.total_percentage ?? g.percentage)}%)${g.status === 'Inactive' ? ' [Inactive]' : ''}`,
+                              })),
+                          ]}
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <div className="adm-field" style={{ marginBottom: 0 }}>
+                          <label className="adm-label">Tax Name (Optional)</label>
+                          <input
+                            className="adm-input"
+                            maxLength={100}
+                            placeholder="e.g. Beverage GST or Exempt"
+                            value={draft.product_tax_name}
+                            onChange={(e) => setDraft((p) => ({ ...p, product_tax_name: e.target.value }))}
+                          />
+                        </div>
+                        <div className="adm-field" style={{ marginBottom: 0 }}>
+                          <label className="adm-label">Percentage (0–100) *</label>
+                          <input
+                            className="adm-input"
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            max="100"
+                            placeholder="0 = Exempt"
+                            value={draft.product_tax_percentage}
+                            onChange={(e) => setDraft((p) => ({ ...p, product_tax_percentage: e.target.value }))}
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
             <div className="prd-field-grid">
               <div className="adm-field" style={{ marginBottom: 0 }}>
                 <label className="adm-label">
@@ -1362,6 +1743,46 @@ export default function ProductsPage() {
               </div>
             </div>
           </div>
+
+          {draft.product_type !== 'combo' ? (
+            <div className="adm-modal-section">
+              <div className="adm-modal-section-title">
+                <FiLayers /> Product Variations (Optional — Size, Colour, Barcode per Combination)
+              </div>
+              <div style={{ marginBottom: 12 }}>
+                <AdminSwitch
+                  checked={draft.has_variations === 'true'}
+                  activeText="Variations Enabled"
+                  inactiveText="Standard Product"
+                  label="Enable Product Variations"
+                  description="Attach attributes (Size, Colour), generate combinations (Small - Black, Medium - Blue), and assign a unique SKU & Barcode per variation."
+                  onChange={(checked) =>
+                    setDraft((p) => ({
+                      ...p,
+                      has_variations: checked ? 'true' : 'false',
+                    }))
+                  }
+                />
+              </div>
+              {draft.has_variations === 'true' ? (
+                <ProductVariationBuilder
+                  productId={editingId}
+                  basePrice={draft.price}
+                  selectedAttributes={draft.variation_attributes || []}
+                  selectedOptionIds={draft.variation_option_ids || {}}
+                  variations={draft.variations || []}
+                  onChange={({ variation_attributes, selectedOptionIds, variations: nextVars }) =>
+                    setDraft((p) => ({
+                      ...p,
+                      variation_attributes,
+                      variation_option_ids: selectedOptionIds,
+                      variations: nextVars,
+                    }))
+                  }
+                />
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="adm-modal-section">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
@@ -1831,6 +2252,178 @@ export default function ProductsPage() {
                 />
               </div>
 
+              {productTaxMeta.allowed ? (
+                <div
+                  style={{
+                    marginTop: 8,
+                    marginBottom: 8,
+                    padding: 10,
+                    borderRadius: 8,
+                    border: '1px solid #e2e8f0',
+                    background: '#f8fafc',
+                  }}
+                >
+                  <AdminSwitch
+                    checked={row.product_tax_enabled === 'true'}
+                    activeText="Enabled"
+                    inactiveText="Disabled"
+                    label="Product-Based Tax"
+                    description="Override global tax for this product."
+                    onChange={(checked) =>
+                      setBulkRows((p) =>
+                        p.map((r, i) =>
+                          i === idx
+                            ? {
+                                ...r,
+                                product_tax_enabled: checked ? 'true' : 'false',
+                                product_tax_type: r.product_tax_type || 'custom',
+                              }
+                            : r,
+                        ),
+                      )
+                    }
+                  />
+                  {row.product_tax_enabled === 'true' ? (
+                    <div className="prd-bulk-schedule-grid" style={{ marginTop: 8 }}>
+                      <div>
+                        <label className="prd-mini-label">Tax Type</label>
+                        <select
+                          className="adm-input"
+                          value={row.product_tax_type || 'custom'}
+                          onChange={(e) =>
+                            setBulkRows((p) =>
+                              p.map((r, i) =>
+                                i === idx
+                                  ? {
+                                      ...r,
+                                      product_tax_type: e.target.value,
+                                      product_tax_id: '',
+                                      product_tax_group_id: '',
+                                    }
+                                  : r,
+                              ),
+                            )
+                          }
+                        >
+                          <option value="custom">Custom %</option>
+                          <option value="tax">Existing Tax</option>
+                          <option value="tax_group">Existing Tax Group</option>
+                        </select>
+                      </div>
+                      {row.product_tax_type === 'tax' ? (
+                        <div>
+                          <label className="prd-mini-label">Select Tax *</label>
+                          <select
+                            className="adm-input"
+                            value={row.product_tax_id || ''}
+                            onChange={(e) => {
+                              const tx = productTaxMeta.taxes.find((t) => String(t.id) === String(e.target.value));
+                              setBulkRows((p) =>
+                                p.map((r, i) =>
+                                  i === idx
+                                    ? {
+                                        ...r,
+                                        product_tax_id: e.target.value,
+                                        product_tax_name: tx?.name || '',
+                                        product_tax_percentage:
+                                          tx?.percentage != null ? String(tx.percentage) : '',
+                                      }
+                                    : r,
+                                ),
+                              );
+                            }}
+                          >
+                            <option value="">Select Tax…</option>
+                            {productTaxMeta.taxes
+                              .filter((t) => t.status !== 'Inactive' || String(t.id) === String(row.product_tax_id))
+                              .map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.name} ({formatPctCompact(t.percentage)}%)
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      ) : row.product_tax_type === 'tax_group' ? (
+                        <div>
+                          <label className="prd-mini-label">Select Tax Group *</label>
+                          <select
+                            className="adm-input"
+                            value={row.product_tax_group_id || ''}
+                            onChange={(e) => {
+                              const grp = productTaxMeta.taxGroups.find(
+                                (g) => String(g.id) === String(e.target.value),
+                              );
+                              const gp = grp ? (grp.total_percentage ?? grp.percentage) : null;
+                              setBulkRows((p) =>
+                                p.map((r, i) =>
+                                  i === idx
+                                    ? {
+                                        ...r,
+                                        product_tax_group_id: e.target.value,
+                                        product_tax_name: grp?.name || '',
+                                        product_tax_percentage: gp != null ? String(gp) : '',
+                                      }
+                                    : r,
+                                ),
+                              );
+                            }}
+                          >
+                            <option value="">Select Tax Group…</option>
+                            {productTaxMeta.taxGroups
+                              .filter(
+                                (g) =>
+                                  g.status !== 'Inactive' || String(g.id) === String(row.product_tax_group_id),
+                              )
+                              .map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.name} ({formatPctCompact(g.total_percentage ?? g.percentage)}%)
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      ) : (
+                        <>
+                          <div>
+                            <label className="prd-mini-label">Tax Name</label>
+                            <input
+                              type="text"
+                              className="adm-input"
+                              maxLength={100}
+                              placeholder="Optional"
+                              value={row.product_tax_name || ''}
+                              onChange={(e) =>
+                                setBulkRows((p) =>
+                                  p.map((r, i) => (i === idx ? { ...r, product_tax_name: e.target.value } : r)),
+                                )
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className="prd-mini-label">Tax % *</label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              max="100"
+                              className="adm-input"
+                              placeholder="0 = Exempt"
+                              value={row.product_tax_percentage ?? ''}
+                              onChange={(e) =>
+                                setBulkRows((p) =>
+                                  p.map((r, i) =>
+                                    i === idx ? { ...r, product_tax_percentage: e.target.value } : r,
+                                  ),
+                                )
+                              }
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
               <div className="prd-bulk-schedule-bar">
                 <div className="prd-bulk-schedule-head">
                   <span><FiCalendar /> Serving Schedule (Optional)</span>
@@ -2169,6 +2762,140 @@ export default function ProductsPage() {
                   })}
                 </div>
               </div>
+              {productTaxMeta.allowed ? (
+                <div className="loc-sel-field full-span" style={{ borderTop: '1px dashed #e2e8f0', paddingTop: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <label style={{ margin: 0 }}>Product-Based Tax Override</label>
+                    <select
+                      style={{ width: 'auto', minWidth: 130 }}
+                      value={parseBoolFlag(values.product_tax_enabled) ? 'true' : 'false'}
+                      onChange={(e) =>
+                        onChange({
+                          ...values,
+                          product_tax_enabled: e.target.value,
+                          product_tax_type: values.product_tax_type || 'custom',
+                        })
+                      }
+                    >
+                      <option value="false">Disabled</option>
+                      <option value="true">Enabled</option>
+                    </select>
+                  </div>
+                  {parseBoolFlag(values.product_tax_enabled) ? (
+                    <div
+                      style={{
+                        marginTop: 8,
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                        gap: 8,
+                      }}
+                    >
+                      <div>
+                        <label>Tax Type</label>
+                        <select
+                          value={values.product_tax_type || 'custom'}
+                          onChange={(e) =>
+                            onChange({
+                              ...values,
+                              product_tax_type: e.target.value,
+                              product_tax_id: '',
+                              product_tax_group_id: '',
+                            })
+                          }
+                        >
+                          <option value="custom">Custom Percentage</option>
+                          <option value="tax">Existing Tax</option>
+                          <option value="tax_group">Existing Tax Group</option>
+                        </select>
+                      </div>
+                      {values.product_tax_type === 'tax' ? (
+                        <div>
+                          <label>Tax Rate *</label>
+                          <select
+                            value={values.product_tax_id || ''}
+                            onChange={(e) => {
+                              const tx = productTaxMeta.taxes.find((t) => String(t.id) === String(e.target.value));
+                              onChange({
+                                ...values,
+                                product_tax_id: e.target.value,
+                                product_tax_name: tx?.name || '',
+                                product_tax_percentage: tx?.percentage != null ? String(tx.percentage) : '',
+                              });
+                            }}
+                          >
+                            <option value="">Select Tax…</option>
+                            {productTaxMeta.taxes
+                              .filter(
+                                (t) => t.status !== 'Inactive' || String(t.id) === String(values.product_tax_id),
+                              )
+                              .map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.name} ({formatPctCompact(t.percentage)}%)
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      ) : values.product_tax_type === 'tax_group' ? (
+                        <div>
+                          <label>Tax Group *</label>
+                          <select
+                            value={values.product_tax_group_id || ''}
+                            onChange={(e) => {
+                              const grp = productTaxMeta.taxGroups.find(
+                                (g) => String(g.id) === String(e.target.value),
+                              );
+                              const gp = grp ? (grp.total_percentage ?? grp.percentage) : null;
+                              onChange({
+                                ...values,
+                                product_tax_group_id: e.target.value,
+                                product_tax_name: grp?.name || '',
+                                product_tax_percentage: gp != null ? String(gp) : '',
+                              });
+                            }}
+                          >
+                            <option value="">Select Tax Group…</option>
+                            {productTaxMeta.taxGroups
+                              .filter(
+                                (g) =>
+                                  g.status !== 'Inactive' || String(g.id) === String(values.product_tax_group_id),
+                              )
+                              .map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.name} ({formatPctCompact(g.total_percentage ?? g.percentage)}%)
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      ) : (
+                        <>
+                          <div>
+                            <label>Tax Name</label>
+                            <input
+                              type="text"
+                              maxLength={100}
+                              placeholder="Optional"
+                              value={values.product_tax_name || ''}
+                              onChange={(e) => onChange({ ...values, product_tax_name: e.target.value })}
+                            />
+                          </div>
+                          <div>
+                            <label>Percentage (0–100) *</label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              max="100"
+                              placeholder="0 = Exempt"
+                              value={values.product_tax_percentage ?? ''}
+                              onChange={(e) => onChange({ ...values, product_tax_percentage: e.target.value })}
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </>
           );
         }}
@@ -2185,13 +2912,32 @@ export default function ProductsPage() {
           if (tracked && (!Number.isInteger(Number(vals.stock)) || Number(vals.stock) < 0)) {
             return `${loc.name}: Stock quantity must be 0 or greater.`;
           }
+          if (productTaxMeta.allowed && parseBoolFlag(vals.product_tax_enabled)) {
+            const ptType = vals.product_tax_type || 'custom';
+            if (ptType === 'tax' && !(Number(vals.product_tax_id) > 0)) {
+              return `${loc.name}: Select an existing tax rate.`;
+            }
+            if (ptType === 'tax_group' && !(Number(vals.product_tax_group_id) > 0)) {
+              return `${loc.name}: Select a tax group.`;
+            }
+            if (ptType === 'custom') {
+              const ptPctStr = String(vals.product_tax_percentage ?? '').trim();
+              const ptPct = ptPctStr === '' ? NaN : Number(ptPctStr);
+              if (!Number.isFinite(ptPct) || ptPct < 0 || ptPct > 100) {
+                return `${loc.name}: Product tax percentage must be between 0 and 100.`;
+              }
+            }
+          }
           return null;
         }}
         onSelectLocation={async (loc) => {
           const rec = editLocSelectorProduct;
           setEditLocSelectorProduct(null);
           try {
-            const res = await AdminApi.get(`/api/products/${rec.id}`, { locationId: loc.id });
+            const [res] = await Promise.all([
+              AdminApi.get(`/api/products/${rec.id}`, { locationId: loc.id }),
+              loadTaxMeta(loc.id),
+            ]);
             openProductFormForLocation(res?.product || rec, loc);
           } catch {
             openProductFormForLocation(rec, loc);
@@ -2208,22 +2954,51 @@ export default function ProductsPage() {
                 v.track_stock === 'true' ||
                 v.track_stock === '1';
               const seqRaw = String(v.serving_sequence ?? '').trim();
+              const customVals = {
+                price: Number(v.price),
+                track_stock: tracked,
+                stock: tracked ? parseInt(v.stock, 10) || 0 : 0,
+                stock_status: v.stock_status === 'OutOfStock' ? 'OutOfStock' : 'InStock',
+                status: v.status === 'Inactive' ? 'Inactive' : 'Active',
+                serving_start_date: String(v.serving_start_date || '').trim() || null,
+                serving_end_date: String(v.serving_end_date || '').trim() || null,
+                serving_start_time: String(v.serving_start_time || '').trim() || null,
+                serving_end_time: String(v.serving_end_time || '').trim() || null,
+                serving_days: normalizeDaysCsv(v.serving_days),
+                serving_sequence: seqRaw === '' ? null : parseInt(seqRaw, 10),
+              };
+              if (productTaxMeta.allowed) {
+                if (parseBoolFlag(v.product_tax_enabled)) {
+                  const ptType =
+                    v.product_tax_type === 'tax_group'
+                      ? 'tax_group'
+                      : v.product_tax_type === 'tax'
+                        ? 'tax'
+                        : 'custom';
+                  const pctNum = Number(v.product_tax_percentage);
+                  customVals.product_tax_enabled = true;
+                  customVals.product_tax_type = ptType;
+                  customVals.product_tax_id =
+                    ptType === 'tax' && v.product_tax_id ? parseInt(v.product_tax_id, 10) : null;
+                  customVals.product_tax_group_id =
+                    ptType === 'tax_group' && v.product_tax_group_id
+                      ? parseInt(v.product_tax_group_id, 10)
+                      : null;
+                  customVals.product_tax_name = String(v.product_tax_name || '').trim() || null;
+                  customVals.product_tax_percentage = Number.isFinite(pctNum) ? pctNum : 0;
+                } else {
+                  customVals.product_tax_enabled = false;
+                  customVals.product_tax_type = null;
+                  customVals.product_tax_id = null;
+                  customVals.product_tax_group_id = null;
+                  customVals.product_tax_name = null;
+                  customVals.product_tax_percentage = null;
+                }
+              }
               return {
                 location_id: a.location_id,
                 mode: 'custom',
-                values: {
-                  price: Number(v.price),
-                  track_stock: tracked,
-                  stock: tracked ? parseInt(v.stock, 10) || 0 : 0,
-                  stock_status: v.stock_status === 'OutOfStock' ? 'OutOfStock' : 'InStock',
-                  status: v.status === 'Inactive' ? 'Inactive' : 'Active',
-                  serving_start_date: String(v.serving_start_date || '').trim() || null,
-                  serving_end_date: String(v.serving_end_date || '').trim() || null,
-                  serving_start_time: String(v.serving_start_time || '').trim() || null,
-                  serving_end_time: String(v.serving_end_time || '').trim() || null,
-                  serving_days: normalizeDaysCsv(v.serving_days),
-                  serving_sequence: seqRaw === '' ? null : parseInt(seqRaw, 10),
-                },
+                values: customVals,
               };
             }
             return a;

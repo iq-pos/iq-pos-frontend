@@ -19,6 +19,7 @@ import { updateCustomerProfile, getStoredBusinessId, getStoredLocationId } from 
 
 export default function AccountView({
   customer,
+  isGuest = false,
   token = '',
   tableNameDisplay = '',
   tableId = null,
@@ -26,6 +27,7 @@ export default function AccountView({
   locationId = null,
   isTakeaway = false,
   onLogout,
+  onOpenAuth,
   onUpdateCustomer,
   onBackToMenu,
 }) {
@@ -37,11 +39,116 @@ export default function AccountView({
     resetPageScroll();
   }, []);
   const [editPhone, setEditPhone] = useState(customer?.phone || '');
+  const [editEmail, setEditEmail] = useState(customer?.email || '');
+  const [editDob, setEditDob] = useState(customer?.dob ? String(customer.dob).slice(0, 10) : '');
+  const [editAddress, setEditAddress] = useState(customer?.address || '');
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
+  useEffect(() => {
+    if (customer && !isEditing) {
+      setEditName(customer.name || '');
+      setEditPhone(customer.phone || '');
+      setEditEmail(customer.email || '');
+      setEditDob(customer.dob ? String(customer.dob).slice(0, 10) : '');
+      setEditAddress(customer.address || '');
+    }
+  }, [customer, isEditing]);
+
   if (!customer) {
+    if (isGuest) {
+      return (
+        <div className="table-status-hero-card animate-fade-in">
+          <div
+            className="table-status-icon-lg"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: '#ecfdf5',
+              borderColor: '#a7f3d0',
+            }}
+          >
+            <HiOutlineUserCircle size={44} color="#059669" />
+          </div>
+          <h2 className="table-status-title-lg">Guest Session Active</h2>
+          <p className="table-status-desc-lg">
+            You are browsing and ordering as a Guest. No customer details or account registration are required.
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxWidth: '280px', margin: '0 auto' }}>
+            {onOpenAuth && (
+              <button
+                type="button"
+                className="account-btn"
+                style={{
+                  minHeight: '46px',
+                  padding: '12px 20px',
+                  borderRadius: '14px',
+                  background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                  color: '#ffffff',
+                  border: 'none',
+                  fontWeight: 700,
+                  fontSize: '14.5px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                }}
+                onClick={onOpenAuth}
+              >
+                <HiArrowRightOnRectangle size={18} />
+                <span>Customer Sign In / Register</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="account-btn"
+              style={{
+                minHeight: '46px',
+                padding: '12px 20px',
+                borderRadius: '14px',
+                background: '#f8fafc',
+                color: '#0f172a',
+                border: '1.5px solid #e2e8f0',
+                fontWeight: 700,
+                fontSize: '14.5px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+              }}
+              onClick={onBackToMenu}
+            >
+              <HiOutlineSparkles size={18} color="#10b981" />
+              <span>Go to Menu</span>
+            </button>
+            {onLogout && (
+              <button
+                type="button"
+                className="account-btn"
+                style={{
+                  minHeight: '42px',
+                  padding: '10px 16px',
+                  borderRadius: '12px',
+                  background: '#ffffff',
+                  color: '#dc2626',
+                  border: '1px solid #fecaca',
+                  fontWeight: 700,
+                  fontSize: '13.5px',
+                  cursor: 'pointer',
+                }}
+                onClick={onLogout}
+              >
+                Exit Guest Mode
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="table-status-hero-card animate-fade-in">
         <div
@@ -85,6 +192,9 @@ export default function AccountView({
   const handleStartEdit = () => {
     setEditName(customer.name || '');
     setEditPhone(customer.phone || '');
+    setEditEmail(customer.email || '');
+    setEditDob(customer.dob ? String(customer.dob).slice(0, 10) : '');
+    setEditAddress(customer.address || '');
     setErrorMessage('');
     setSuccessMessage('');
     setIsEditing(true);
@@ -93,6 +203,9 @@ export default function AccountView({
   const handleCancelEdit = () => {
     setEditName(customer.name || '');
     setEditPhone(customer.phone || '');
+    setEditEmail(customer.email || '');
+    setEditDob(customer.dob ? String(customer.dob).slice(0, 10) : '');
+    setEditAddress(customer.address || '');
     setErrorMessage('');
     setIsEditing(false);
   };
@@ -112,6 +225,11 @@ export default function AccountView({
       return;
     }
 
+    if (editEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(editEmail.trim())) {
+      setErrorMessage('Please enter a valid email address.');
+      return;
+    }
+
     setIsSaving(true);
 
     try {
@@ -122,6 +240,9 @@ export default function AccountView({
         customer_id: customer.id,
         name: editName.trim(),
         phone: editPhone.trim(),
+        email: editEmail.trim() || null,
+        dob: editDob.trim() || null,
+        address: editAddress.trim() || null,
         ...(storedBiz ? { business_id: storedBiz } : {}),
         ...(storedLoc ? { location_id: Number(storedLoc) } : {}),
       };
@@ -363,7 +484,7 @@ export default function AccountView({
             </div>
 
             {/* Edit Phone Number */}
-            <div style={{ marginBottom: '18px' }}>
+            <div style={{ marginBottom: '14px' }}>
               <label
                 htmlFor="account-edit-phone"
                 style={{
@@ -408,6 +529,113 @@ export default function AccountView({
                   }}
                 />
               </div>
+            </div>
+
+            {/* Edit Email (Optional) */}
+            <div style={{ marginBottom: '14px' }}>
+              <label
+                htmlFor="account-edit-email"
+                style={{
+                  display: 'block',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  color: 'var(--text-muted, #64748b)',
+                  marginBottom: '6px',
+                }}
+              >
+                Email Address (Optional)
+              </label>
+              <input
+                id="account-edit-email"
+                type="email"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                placeholder="name@example.com"
+                maxLength={255}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  border: '1.5px solid var(--border, #cbd5e1)',
+                  fontSize: '14.5px',
+                  fontWeight: 600,
+                  outline: 'none',
+                  boxSizing: 'border-box',
+                  background: '#ffffff',
+                  color: '#0f172a',
+                }}
+              />
+            </div>
+
+            {/* Edit Date of Birth (Optional) */}
+            <div style={{ marginBottom: '14px' }}>
+              <label
+                htmlFor="account-edit-dob"
+                style={{
+                  display: 'block',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  color: 'var(--text-muted, #64748b)',
+                  marginBottom: '6px',
+                }}
+              >
+                Date of Birth (Optional)
+              </label>
+              <input
+                id="account-edit-dob"
+                type="date"
+                value={editDob}
+                onChange={(e) => setEditDob(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  border: '1.5px solid var(--border, #cbd5e1)',
+                  fontSize: '14.5px',
+                  fontWeight: 600,
+                  outline: 'none',
+                  boxSizing: 'border-box',
+                  background: '#ffffff',
+                  color: '#0f172a',
+                }}
+              />
+            </div>
+
+            {/* Edit Address (Optional) */}
+            <div style={{ marginBottom: '18px' }}>
+              <label
+                htmlFor="account-edit-address"
+                style={{
+                  display: 'block',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  color: 'var(--text-muted, #64748b)',
+                  marginBottom: '6px',
+                }}
+              >
+                Address (Optional)
+              </label>
+              <textarea
+                id="account-edit-address"
+                rows={2}
+                value={editAddress}
+                onChange={(e) => setEditAddress(e.target.value)}
+                placeholder="Street, area, city, pincode"
+                maxLength={1000}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  border: '1.5px solid var(--border, #cbd5e1)',
+                  fontSize: '14px',
+                  fontWeight: 600,
+                  outline: 'none',
+                  boxSizing: 'border-box',
+                  background: '#ffffff',
+                  color: '#0f172a',
+                  resize: 'vertical',
+                }}
+              />
             </div>
 
             {/* Save & Cancel Buttons */}
@@ -513,6 +741,63 @@ export default function AccountView({
               </div>
               <span style={{ fontSize: '15px', color: 'var(--text-main, #0f172a)', fontWeight: 800, letterSpacing: '0.4px' }}>
                 {customer.phone}
+              </span>
+            </div>
+
+            {/* Email */}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '12px',
+                padding: '12px 0',
+                borderBottom: '1px solid var(--border, #e2e8f0)',
+              }}
+            >
+              <span style={{ fontSize: '13.5px', color: 'var(--text-muted, #64748b)', fontWeight: 600 }}>
+                Email:
+              </span>
+              <span style={{ fontSize: '14px', color: customer.email ? 'var(--text-main, #0f172a)' : '#94a3b8', fontWeight: 700, wordBreak: 'break-word', textAlign: 'right' }}>
+                {customer.email || 'Not added'}
+              </span>
+            </div>
+
+            {/* Date of Birth */}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '12px',
+                padding: '12px 0',
+                borderBottom: '1px solid var(--border, #e2e8f0)',
+              }}
+            >
+              <span style={{ fontSize: '13.5px', color: 'var(--text-muted, #64748b)', fontWeight: 600 }}>
+                Date of Birth:
+              </span>
+              <span style={{ fontSize: '14px', color: customer.dob ? 'var(--text-main, #0f172a)' : '#94a3b8', fontWeight: 700 }}>
+                {customer.dob ? String(customer.dob).slice(0, 10) : 'Not added'}
+              </span>
+            </div>
+
+            {/* Address */}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-start',
+                gap: '12px',
+                padding: '12px 0',
+                borderBottom: '1px solid var(--border, #e2e8f0)',
+              }}
+            >
+              <span style={{ fontSize: '13.5px', color: 'var(--text-muted, #64748b)', fontWeight: 600, flexShrink: 0 }}>
+                Address:
+              </span>
+              <span style={{ fontSize: '14px', color: customer.address ? 'var(--text-main, #0f172a)' : '#94a3b8', fontWeight: 700, textAlign: 'right', wordBreak: 'break-word' }}>
+                {customer.address || 'Not added'}
               </span>
             </div>
 

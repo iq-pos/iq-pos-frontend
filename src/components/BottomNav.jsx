@@ -4,6 +4,7 @@ export default function BottomNav({
   currentView,
   cartItemCount = 0,
   hasActiveOrder = false,
+  isDelivery = false,
   onNavigateMenu,
   onNavigateCart,
   onNavigateOrders,
@@ -102,7 +103,7 @@ export default function BottomNav({
               <line x1="10" y1="9" x2="8" y2="9" />
             </svg>
           </div>
-          <span className="bottom-nav-label">Orders</span>
+          <span className="bottom-nav-label">{isDelivery ? 'History' : 'Orders'}</span>
         </button>
 
         {/* 4. Account Tab */}

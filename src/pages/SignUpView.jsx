@@ -20,8 +20,17 @@ export default function SignUpView({
   businessId = null,
   locationId = null,
   registerWithPassword = false,
+  isDelivery = false,
 }) {
-  const [formData, setFormData] = useState({ name: '', phone: '', password: '' });
+  const effectiveRequirePassword = isDelivery || registerWithPassword;
+  const [formData, setFormData] = useState({
+    name: '',
+    phone: '',
+    dob: '',
+    email: '',
+    address: '',
+    password: '',
+  });
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -44,7 +53,7 @@ export default function SignUpView({
       setErrorMessage('Please enter your phone number.');
       return;
     }
-    if (registerWithPassword && (!formData.password.trim() || formData.password.trim().length < 4)) {
+    if (effectiveRequirePassword && (!formData.password.trim() || formData.password.trim().length < 4)) {
       setErrorMessage('Please choose a password with at least 4 characters.');
       return;
     }
@@ -58,7 +67,11 @@ export default function SignUpView({
       const payload = {
         name: formData.name.trim(),
         phone: formData.phone.trim(),
-        ...(registerWithPassword && formData.password ? { password: formData.password.trim() } : {}),
+        ...(formData.dob ? { dob: formData.dob.trim() } : {}),
+        ...(formData.email.trim() ? { email: formData.email.trim() } : {}),
+        ...(formData.address.trim() ? { address: formData.address.trim() } : {}),
+        ...(effectiveRequirePassword && formData.password ? { password: formData.password.trim() } : {}),
+        ...(isDelivery ? { channel: 'delivery', require_password: true } : {}),
         ...(storedBiz ? { business_id: storedBiz } : {}),
         ...(storedLoc ? { location_id: Number(storedLoc) } : {}),
       };
@@ -152,7 +165,9 @@ export default function SignUpView({
             Create Your Account
           </h1>
           <p style={{ fontSize: '13.5px', color: 'var(--text-muted)', lineHeight: 1.45 }}>
-            Sign up to order fast takeaway meals and proceed to card checkout.
+            {isDelivery
+              ? 'Sign up with your details and set a password to place Food Delivery orders.'
+              : 'Sign up to order fast takeaway meals and proceed to card checkout.'}
           </p>
         </div>
 
@@ -208,8 +223,47 @@ export default function SignUpView({
             />
           </div>
 
-          {/* Password (only when Register with Password is enabled) */}
-          {registerWithPassword && (
+          {/* Customer Account Optional Details (shown on Delivery Sign Up so all customers table fields are available) */}
+          {isDelivery && (
+            <>
+              <div className="form-group">
+                <label htmlFor="signup-email">Email (Optional)</label>
+                <input
+                  id="signup-email"
+                  type="email"
+                  placeholder="e.g. alex@example.com"
+                  className="form-input"
+                  value={formData.email}
+                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="signup-dob">Date of Birth (Optional)</label>
+                <input
+                  id="signup-dob"
+                  type="date"
+                  className="form-input"
+                  value={formData.dob}
+                  onChange={(e) => setFormData({ ...formData, dob: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="signup-address">Delivery Address (Optional)</label>
+                <textarea
+                  id="signup-address"
+                  rows={2}
+                  placeholder="Street, Apartment / Landmark"
+                  className="form-input"
+                  style={{ height: 'auto', minHeight: '64px', paddingTop: '10px' }}
+                  value={formData.address}
+                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                />
+              </div>
+            </>
+          )}
+
+          {/* Password (when Register with Password is enabled or Food Delivery) */}
+          {effectiveRequirePassword && (
           <div className="form-group">
             <label htmlFor="signup-password" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <HiOutlineLockClosed size={15} style={{ color: 'var(--text-muted)' }} />

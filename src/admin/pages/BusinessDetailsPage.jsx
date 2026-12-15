@@ -90,6 +90,13 @@ const MODULE_DEFINITIONS = [
     locked: false,
     icon: FiPercent,
   },
+  {
+    key: 'module_product_tax',
+    name: 'Product-Based Tax',
+    desc: 'Per-product tax rules alongside Global Tax Group or Overall Tax.',
+    locked: false,
+    icon: FiPercent,
+  },
 ];
 
 export default function BusinessDetailsPage() {

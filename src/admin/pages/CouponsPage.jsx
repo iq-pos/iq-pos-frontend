@@ -100,6 +100,7 @@ export default function CouponsPage() {
   const [editingCoupon, setEditingCoupon] = useState(null);
   const [editingLoc, setEditingLoc] = useState(null);
   const [updateMaster, setUpdateMaster] = useState(false);
+  const [initialMasterJson, setInitialMasterJson] = useState('');
   const [locEditTarget, setLocEditTarget] = useState(null);
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState('');
@@ -161,11 +162,19 @@ export default function CouponsPage() {
     });
   }, [coupons, typeFilter, statusFilter, search]);
 
+  const buildCouponMasterJson = (d) =>
+    JSON.stringify({
+      coupon_name: String(d.coupon_name || '').trim(),
+      coupon_code: String(d.coupon_code || '').trim().toUpperCase(),
+      coupon_type: String(d.coupon_type || 'Discount'),
+    });
+
   const openCreateModal = () => {
     const now = new Date();
     setEditingCoupon(null);
     setEditingLoc(null);
     setUpdateMaster(false);
+    setInitialMasterJson('');
     setFormErr('');
     setForm({
       location_ids: writeLocationId ? [writeLocationId] : [],
@@ -189,9 +198,17 @@ export default function CouponsPage() {
   const openCouponFormForLocation = (c, loc = null) => {
     const today = localYmd(new Date());
     const eff = loc ? getEffectiveValuesForLocation(c, loc.id) : c;
+    const initName = eff.coupon_name || c.coupon_name || '';
+    const initCode = String(eff.coupon_code || c.coupon_code || '').toUpperCase();
+    const initType = eff.coupon_type || c.coupon_type || 'Discount';
     setEditingCoupon(c);
     setEditingLoc(loc || null);
     setUpdateMaster(false);
+    setInitialMasterJson(
+      loc
+        ? JSON.stringify({ coupon_name: initName.trim(), coupon_code: initCode.trim(), coupon_type: initType })
+        : ''
+    );
     setFormErr('');
     setForm({
       location_ids: Array.isArray(c.location_ids)
@@ -201,9 +218,9 @@ export default function CouponsPage() {
           : writeLocationId
             ? [writeLocationId]
             : [],
-      coupon_name: eff.coupon_name || c.coupon_name || '',
-      coupon_code: String(eff.coupon_code || c.coupon_code || '').toUpperCase(),
-      coupon_type: eff.coupon_type || c.coupon_type || 'Discount',
+      coupon_name: initName,
+      coupon_code: initCode,
+      coupon_type: initType,
       status: eff.status || 'Active',
       discount_type: eff.discount_type || 'fixed',
       discount_value: eff.discount_value != null ? String(eff.discount_value) : '',
@@ -234,17 +251,23 @@ export default function CouponsPage() {
       }
       const candidate = `${prefix}-${suffix}`;
       if (!existing.has(candidate)) {
-        setForm((p) => ({ ...p, coupon_code: candidate }));
+        const nextForm = { ...form, coupon_code: candidate };
+        setForm(nextForm);
+        if (editingLoc) setUpdateMaster(buildCouponMasterJson(nextForm) !== initialMasterJson);
         return;
       }
     }
-    setForm((p) => ({ ...p, coupon_code: `${prefix}-${String(Date.now()).slice(-5)}` }));
+    const fallbackCode = `${prefix}-${String(Date.now()).slice(-5)}`;
+    const nextForm = { ...form, coupon_code: fallbackCode };
+    setForm(nextForm);
+    if (editingLoc) setUpdateMaster(buildCouponMasterJson(nextForm) !== initialMasterJson);
   };
 
   const handleSave = async (e) => {
     e?.preventDefault();
     setFormErr('');
-    const isMasterAllowed = !editingLoc || updateMaster;
+    const masterChanged = Boolean(editingLoc && buildCouponMasterJson(form) !== initialMasterJson);
+    const isMasterAllowed = !editingLoc || updateMaster || masterChanged;
     const couponName = form.coupon_name.trim();
     const couponCode = form.coupon_code.trim().toUpperCase();
     if (isMasterAllowed && !couponName) return setFormErr('Coupon Name is required.');
@@ -710,8 +733,11 @@ export default function CouponsPage() {
                   className="adm-input"
                   placeholder="e.g. Diwali Discount"
                   value={form.coupon_name}
-                  disabled={Boolean(editingLoc) && !updateMaster}
-                  onChange={(e) => setForm((p) => ({ ...p, coupon_name: e.target.value }))}
+                  onChange={(e) => {
+                    const nextForm = { ...form, coupon_name: e.target.value };
+                    setForm(nextForm);
+                    if (editingLoc) setUpdateMaster(buildCouponMasterJson(nextForm) !== initialMasterJson);
+                  }}
                   required
                 />
               </div>
@@ -727,20 +753,18 @@ export default function CouponsPage() {
                     style={{ fontFamily: 'monospace', fontWeight: 700, minWidth: 0, flex: 1 }}
                     placeholder="DIWALI-2026"
                     value={form.coupon_code}
-                    disabled={Boolean(editingLoc) && !updateMaster}
-                    onChange={(e) =>
-                      setForm((p) => ({
-                        ...p,
-                        coupon_code: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''),
-                      }))
-                    }
+                    onChange={(e) => {
+                      const nextCode = e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+                      const nextForm = { ...form, coupon_code: nextCode };
+                      setForm(nextForm);
+                      if (editingLoc) setUpdateMaster(buildCouponMasterJson(nextForm) !== initialMasterJson);
+                    }}
                     required
                   />
                   <button
                     type="button"
                     className="adm-btn adm-btn-secondary adm-btn-sm"
                     style={{ flexShrink: 0, height: 38 }}
-                    disabled={Boolean(editingLoc) && !updateMaster}
                     onClick={generateCode}
                   >
                     <FiRefreshCw color="#16a34a" /> Auto
@@ -757,8 +781,11 @@ export default function CouponsPage() {
                 <AdminSelect
                   id="cpn-type"
                   value={form.coupon_type}
-                  disabled={Boolean(editingLoc) && !updateMaster}
-                  onChange={(val) => setForm((p) => ({ ...p, coupon_type: val }))}
+                  onChange={(val) => {
+                    const nextForm = { ...form, coupon_type: val };
+                    setForm(nextForm);
+                    if (editingLoc) setUpdateMaster(buildCouponMasterJson(nextForm) !== initialMasterJson);
+                  }}
                   options={[
                     { value: 'Discount', label: 'Discount (Before GST)' },
                     { value: 'Promo Code', label: 'Promo Code (After GST)' },

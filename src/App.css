@@ -1503,6 +1503,8 @@
     align-items: center;
     justify-content: center;
     padding: 16px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     animation: fadeIn 0.2s ease;
   }
 
@@ -1512,6 +1514,8 @@
     max-width: 520px;
     width: 100%;
     max-height: 90vh;
+    max-height: 90dvh;
+    margin: auto;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -1527,6 +1531,7 @@
     align-items: center;
     justify-content: space-between;
     background: #f8fafc;
+    flex-shrink: 0;
   }
 
   .modal-sheet-title {
@@ -1540,13 +1545,17 @@
   .modal-sheet-body {
     padding: 24px;
     overflow-y: auto;
-    flex: 1;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    flex: 1 1 auto;
+    min-height: 0;
   }
 
   .modal-sheet-footer {
     padding: 12px 18px;
     border-top: 1px solid var(--border);
     background: #f8fafc;
+    flex-shrink: 0;
   }
 
   .modal-sheet-footer .submit-btn {
@@ -1628,16 +1637,22 @@
    9. AUTHENTICATION MODAL & FORM CONTROLS
    ══════════════════════════════════════════════════════════ */
 
+  .auth-modal-sheet {
+    max-height: min(90vh, 760px);
+    max-height: min(90dvh, 760px);
+  }
+
   .auth-header {
-    padding: 24px 24px 16px;
+    padding: 20px 24px 14px;
     text-align: center;
     background: #f8fafc;
     border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
   }
 
   .auth-header h2 {
     font-family: var(--font-display);
-    font-size: 22px;
+    font-size: 21px;
     font-weight: 800;
     color: var(--text-main);
     margin-bottom: 4px;
@@ -1646,27 +1661,30 @@
   .auth-header p {
     font-size: 13px;
     color: var(--text-muted);
+    margin: 0;
   }
 
   .auth-tabs {
     display: flex;
-    padding: 8px 24px;
+    padding: 8px 20px;
     gap: 8px;
     background: #f1f5f9;
     border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
   }
 
   .auth-tab {
     flex: 1;
-    padding: 10px;
+    padding: 10px 8px;
     background: transparent;
     border: none;
     border-radius: var(--radius-md);
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 700;
     color: var(--text-muted);
     cursor: pointer;
     transition: all 0.2s ease;
+    line-height: 1.25;
   }
 
   .auth-tab.active {
@@ -1676,7 +1694,25 @@
   }
 
   .auth-body {
-    padding: 24px;
+    padding: 20px 24px 28px;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .auth-body::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .auth-body::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 999px;
+  }
+
+  .auth-body::-webkit-scrollbar-track {
+    background: transparent;
   }
 
   .security-mode-badge {
@@ -1745,6 +1781,10 @@
     position: relative;
     display: flex;
     align-items: center;
+  }
+
+  .password-input-wrapper .form-input {
+    padding-right: 78px;
   }
 
   .password-toggle-btn {
@@ -1874,6 +1914,37 @@
 
     .current-order-card {
       padding: 18px 14px;
+    }
+
+    .modal-backdrop {
+      padding: 10px;
+    }
+
+    .auth-modal-sheet {
+      max-height: 92dvh;
+      border-radius: 18px;
+    }
+
+    .auth-header {
+      padding: 16px 16px 12px;
+    }
+
+    .auth-header h2 {
+      font-size: 19px;
+    }
+
+    .auth-tabs {
+      padding: 6px 12px;
+      gap: 6px;
+    }
+
+    .auth-tab {
+      font-size: 12.5px;
+      padding: 9px 6px;
+    }
+
+    .auth-body {
+      padding: 16px 16px 24px;
     }
   }
 
@@ -2611,4 +2682,169 @@
     display: none;
     width: 0;
     height: 0;
+  }
+
+  /* ── Food Delivery Order Progress Tracker (Responsive Mobile Vertical / Desktop Horizontal) ── */
+  .delivery-tracker-wrap {
+    margin: 4px 0 8px;
+  }
+
+  .delivery-cancelled-box {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: #fef2f2;
+    border: 1.5px solid #fecaca;
+    color: #991b1b;
+  }
+
+  /* Mobile default: vertical timeline */
+  .delivery-tracker-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .delivery-track-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    position: relative;
+  }
+
+  .delivery-track-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex-shrink: 0;
+    width: 28px;
+  }
+
+  .delivery-track-dot {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 800;
+    border: 2px solid #cbd5e1;
+    background: #ffffff;
+    color: #64748b;
+    z-index: 1;
+  }
+
+  .delivery-track-step.completed .delivery-track-dot {
+    background: #10b981;
+    border-color: #10b981;
+    color: #ffffff;
+  }
+
+  .delivery-track-step.in-progress .delivery-track-dot {
+    background: #fef3c7;
+    border-color: #f59e0b;
+    color: #b45309;
+    box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.16);
+  }
+
+  .delivery-track-line {
+    width: 2px;
+    height: 30px;
+    background: #e2e8f0;
+    margin: 3px 0;
+  }
+
+  .delivery-track-step.completed .delivery-track-line {
+    background: #10b981;
+  }
+
+  .delivery-track-content {
+    padding-bottom: 16px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .delivery-track-step.last .delivery-track-content {
+    padding-bottom: 4px;
+  }
+
+  .delivery-track-state {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    margin-bottom: 3px;
+    background: #f1f5f9;
+    color: #64748b;
+  }
+
+  .delivery-track-state.completed {
+    background: #dcfce7;
+    color: #166534;
+  }
+
+  .delivery-track-state.in-progress {
+    background: #fef3c7;
+    color: #b45309;
+  }
+
+  .delivery-track-title {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: #0f172a;
+  }
+
+  .delivery-track-step.upcoming .delivery-track-title {
+    color: #94a3b8;
+  }
+
+  .delivery-track-sub {
+    font-size: 12px;
+    color: #64748b;
+    margin-top: 1px;
+  }
+
+  /* Desktop: horizontal timeline left to right */
+  @media (min-width: 768px) {
+    .delivery-tracker-list {
+      flex-direction: row;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0;
+    }
+
+    .delivery-track-step {
+      flex: 1;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 8px;
+    }
+
+    .delivery-track-rail {
+      width: 100%;
+      flex-direction: row;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    .delivery-track-line {
+      position: absolute;
+      left: calc(50% + 16px);
+      right: calc(-50% + 16px);
+      width: auto;
+      height: 2px;
+      margin: 0;
+    }
+
+    .delivery-track-content {
+      padding: 0 6px 4px;
+    }
   }

@@ -115,6 +115,7 @@ function getPaymentStatusBadge(status) {
 
 export default function OrdersView({
   customer,
+  isGuest = false,
   token = '',
   businessId = null,
   locationId = null,
@@ -271,7 +272,7 @@ export default function OrdersView({
     }
   };
 
-  // ── Unauthenticated State ────────────────────────────────
+  // ── Unauthenticated / Guest State ────────────────────────────────
   if (!customer) {
     return (
       <div className="orders-unauth-container animate-fade-in">
@@ -288,9 +289,13 @@ export default function OrdersView({
           >
             <HiOutlineUserCircle size={46} color="#059669" />
           </div>
-          <h2 className="table-status-title-lg">Sign In to View Orders</h2>
+          <h2 className="table-status-title-lg">
+            {isGuest ? 'Ordering as Guest' : 'Sign In to View Orders'}
+          </h2>
           <p className="table-status-desc-lg">
-            Please sign in with your phone number to access your complete order history, track past meals, and view receipts.
+            {isGuest
+              ? 'Guest orders do not save customer records or account order history. Sign in with your phone number anytime to save future order history.'
+              : 'Please sign in with your phone number to access your complete order history, track past meals, and view receipts.'}
           </p>
           <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
             <button

@@ -1,4 +1,4 @@
-import { round2 } from './pricing';
+import { round2 } from './pricing.js';
 
 export function formatCurrency(value) {
   return `₹${round2(value).toFixed(2)}`;
@@ -148,6 +148,7 @@ export function validateModifierSetsSelection({
  */
 export function buildCartSignature({
   product,
+  variationId = null,
   unitPrice,
   modifierEntries = [],
   comboSelections = [],
@@ -155,6 +156,7 @@ export function buildCartSignature({
 }) {
   const priceStr = round2(unitPrice).toFixed(2);
   const pid = product?.id ?? product?.product_id;
+  const varPrefix = variationId ? `V${variationId}|` : '';
 
   if (Array.isArray(comboSelections) && comboSelections.length > 0) {
     const parts = comboSelections.map((ci, idx) => {
@@ -167,7 +169,7 @@ export function buildCartSignature({
         .sort();
       return `C${idx}:${ciPid}[${modParts.join(',')}]`;
     });
-    return `${pid}|${parts.join(';')}|${priceStr}`;
+    return `${pid}|${varPrefix}${parts.join(';')}|${priceStr}`;
   }
 
   if (Array.isArray(modifierEntries) && modifierEntries.length > 0) {
@@ -177,7 +179,7 @@ export function buildCartSignature({
           `${m.modifier_set_id ?? 0}:${m.modifier_id ?? 0}:${m.modifier_name}x${m.quantity}@${round2(m.unit_price).toFixed(2)}`
       )
       .sort();
-    return `${pid}|M[${modParts.join(',')}]|${priceStr}`;
+    return `${pid}|${varPrefix}M[${modParts.join(',')}]|${priceStr}`;
   }
 
   const legacyNames = (legacyModifiers || [])
@@ -185,7 +187,11 @@ export function buildCartSignature({
     .filter(Boolean)
     .sort();
   if (legacyNames.length > 0) {
-    return `${pid}|${legacyNames.join(',')}|${priceStr}`;
+    return `${pid}|${varPrefix}${legacyNames.join(',')}|${priceStr}`;
+  }
+
+  if (variationId) {
+    return `${pid}__var_${variationId}`;
   }
 
   const suffix = product?.product_type === 'combo' ? 'combo' : 'item';
@@ -199,6 +205,7 @@ export function buildCartSignature({
 export function formatOrderItemDisplayName({
   product,
   productName,
+  variationLabel = null,
   productType,
   modifierEntries = [],
   comboSelections = [],
@@ -206,7 +213,9 @@ export function formatOrderItemDisplayName({
   legacyModifiers = [],
   formatPrice = formatCurrency,
 }) {
-  const baseName = String(product?.name ?? productName ?? 'Product').split('\n')[0].trim() || 'Product';
+  const rawBase = String(product?.name ?? productName ?? 'Product').split('\n')[0].trim() || 'Product';
+  const vLbl = String(variationLabel || '').trim();
+  const baseName = vLbl && !rawBase.endsWith(`(${vLbl})`) ? `${rawBase} (${vLbl})` : rawBase;
   const isCombo = (product?.product_type ?? productType) === 'combo';
   const lines = [baseName];
 
@@ -274,6 +283,7 @@ export function buildOrderItemPayload(cartItem) {
 
   const displayName = formatOrderItemDisplayName({
     productName: cartItem.product_name,
+    variationLabel: cartItem.variation_label || null,
     productType: cartItem.product_type,
     modifierEntries,
     comboSelections,
@@ -310,6 +320,17 @@ export function buildOrderItemPayload(cartItem) {
 
   return {
     product_id: cartItem.product_id,
+    ...(cartItem.variation_id
+      ? {
+          variation_id: cartItem.variation_id,
+          ...(cartItem.variation_sku ? { variation_sku: cartItem.variation_sku } : {}),
+          ...(cartItem.variation_barcode ? { variation_barcode: cartItem.variation_barcode } : {}),
+          ...(cartItem.variation_label ? { variation_label: cartItem.variation_label } : {}),
+          ...(Array.isArray(cartItem.variation_options_json)
+            ? { variation_options_json: cartItem.variation_options_json }
+            : {}),
+        }
+      : {}),
     product_name: displayName,
     product_type: cartItem.product_type || 'normal',
     base_price: round2(cartItem.base_price ?? cartItem.unitPrice),

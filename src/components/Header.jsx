@@ -5,9 +5,11 @@ export default function Header({
   logoUrl = '',
   config = null,
   isTakeaway = false,
+  isDelivery = false,
   tableId,
   tableNameDisplay,
   customer,
+  isGuest = false,
   onOpenAccount,
   onOpenAuth,
   onOpenMenu,
@@ -43,9 +45,23 @@ export default function Header({
         )}
       </div>
 
-      {/* ── CENTER: Takeaway or Dine-In / Table Pill ── */}
+      {/* ── CENTER: Delivery, Takeaway, or Dine-In / Table Pill ── */}
       <div className="header-center">
-        {isTakeaway ? (
+        {isDelivery ? (
+          <div
+            className="header-table-pill"
+            title="Food Delivery Mode"
+            style={{
+              borderColor: '#a7f3d0',
+              background: '#ecfdf5',
+              color: '#065f46',
+              boxShadow: '0 2px 6px rgba(16, 185, 129, 0.15)',
+            }}
+          >
+            <span className="table-pulse-dot" style={{ background: '#10b981' }} />
+            <span className="header-table-title" style={{ fontWeight: 800 }}>Food Delivery</span>
+          </div>
+        ) : isTakeaway ? (
           <div
             className="header-table-pill"
             title="Takeaway Mode · Self Pickup"
@@ -82,6 +98,17 @@ export default function Header({
           >
             <div className="header-avatar-badge">
               <HiUser size={16} />
+            </div>
+          </button>
+        ) : isGuest ? (
+          <button
+            className="header-profile-btn"
+            onClick={onOpenAccount}
+            title="Guest Session"
+          >
+            <span className="header-user-name">Guest</span>
+            <div className="header-avatar-badge guest">
+              <HiOutlineUser size={15} />
             </div>
           </button>
         ) : (

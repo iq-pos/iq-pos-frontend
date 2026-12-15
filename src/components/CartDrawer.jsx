@@ -9,6 +9,7 @@ import {
 } from 'react-icons/hi2';
 import { FaTrashCan, FaMinus, FaPlus } from 'react-icons/fa6';
 import OrderCustomizationLines from './OrderCustomizationLines';
+import { formatProductItemTaxLabel } from '../utils/pricing';
 
 export default function CartDrawer({
   isTakeaway = false,
@@ -26,6 +27,10 @@ export default function CartDrawer({
   taxPercentage = 5,
   taxGroupName = null,
   cartTaxBreakdown = [],
+  productBasedTaxEnabled = false,
+  hasProductWiseTax = false,
+  availableTaxes = [],
+  availableTaxGroups = [],
   paymentMethods = [],
   selectedPaymentMethod = '',
   onSelectPaymentMethod,
@@ -37,7 +42,7 @@ export default function CartDrawer({
 }) {
   const displayTotal = cartPayableAmt || cartGrandTotal;
   const [showTaxModal, setShowTaxModal] = useState(false);
-  const hasGroupTaxPopup = Boolean(taxGroupName && Array.isArray(cartTaxBreakdown) && cartTaxBreakdown.length > 0);
+  const hasGroupTaxPopup = Boolean((taxGroupName || hasProductWiseTax) && Array.isArray(cartTaxBreakdown) && cartTaxBreakdown.length > 0);
 
   const renderPaymentIcon = (code = '') => {
     const c = code.toLowerCase();
@@ -133,10 +138,35 @@ export default function CartDrawer({
                       <div className="order-item-name" style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', lineHeight: 1.3 }}>
                         {item.product_name}
                       </div>
+                      {item.variation_label ? (
+                        <div style={{ marginTop: '3px' }}>
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              color: '#6b21a8',
+                              background: '#f3e8ff',
+                              border: '1px solid #d8b4fe',
+                              borderRadius: '999px',
+                              padding: '1px 8px',
+                            }}
+                          >
+                            {item.variation_label}
+                          </span>
+                        </div>
+                      ) : null}
                       <OrderCustomizationLines item={item} />
                       <div style={{ fontSize: '13px', fontWeight: 600, color: '#059669', marginTop: '3px' }}>
                         ₹{item.unitPrice.toFixed(2)} each
                       </div>
+                      {productBasedTaxEnabled && item.product_tax_enabled ? (
+                        <div style={{ marginTop: '4px' }}>
+                          <span style={{ display: 'inline-block', fontSize: '11px', fontWeight: 700, color: '#0e7490', background: '#ecfeff', border: '1px solid #a5f3fc', borderRadius: '999px', padding: '1px 8px' }}>
+                            Product Tax: {formatProductItemTaxLabel(item, availableTaxes, availableTaxGroups)}
+                          </span>
+                        </div>
+                      ) : null}
                     </div>
 
                     {/* Mild vertical divider line on left side of + and - buttons & price controls */}
@@ -369,7 +399,7 @@ export default function CartDrawer({
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <strong style={{ fontSize: '15px', color: '#0f172a' }}>{taxGroupName} Breakdown</strong>
+              <strong style={{ fontSize: '15px', color: '#0f172a' }}>{taxGroupName || 'Tax'} Breakdown</strong>
               <button
                 type="button"
                 onClick={() => setShowTaxModal(false)}
@@ -381,15 +411,22 @@ export default function CartDrawer({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {cartTaxBreakdown.map((t, idx) => (
                 <div
-                  key={`${t.tax_id || idx}_${t.name}`}
+                  key={`${t.tax_id || idx}_${t.name}_${t.tax_source || ''}`}
                   style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', color: '#334155' }}
                 >
-                  <span>{t.name} ({parseFloat(Number(t.percentage || 0).toFixed(4))}%)</span>
+                  <span>
+                    {t.name}{' '}
+                    {Number(t.percentage) > 0
+                      ? `(${parseFloat(Number(t.percentage || 0).toFixed(4))}%)`
+                      : t.tax_source === 'product_wise'
+                        ? '(0% Exempt)'
+                        : '(0%)'}
+                  </span>
                   <strong>+ ₹{Number(t.tax_amount || 0).toFixed(2)}</strong>
                 </div>
               ))}
               <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '8px', marginTop: '4px', display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: '14px', color: '#059669' }}>
-                <span>Total {taxGroupName} ({taxPercentage}%)</span>
+                <span>Total {taxGroupName || 'Tax'} ({taxPercentage}%)</span>
                 <span>+ ₹{cartTaxAmt.toFixed(2)}</span>
               </div>
             </div>

@@ -405,12 +405,13 @@ function parseJsonSafe(raw, fallback) {
 }
 
 function taxKey(entry) {
+  const prefix = entry && entry.tax_source === 'product_wise' ? 'pw:' : '';
   const tid =
     entry && entry.tax_id != null && Number(entry.tax_id) > 0 ? parseInt(entry.tax_id, 10) : null;
-  if (tid !== null) return `id:${tid}`;
+  if (tid !== null) return `${prefix}id:${tid}`;
   const name = String((entry && entry.name) || 'Tax').trim().toLowerCase() || 'tax';
   const pct = Math.round(((Number(entry && entry.percentage) || 0) + 1e-12) * 10000) / 10000;
-  return `name:${name}:${pct}`;
+  return `${prefix}name:${name}:${pct}`;
 }
 
 function normalizeTaxBreakdown(raw) {
@@ -430,6 +431,7 @@ function normalizeTaxBreakdown(raw) {
         taxable_amount: round2(Number(e.taxable_amount) || 0),
         tax_amount: round2(Number(e.tax_amount != null ? e.tax_amount : e.refunded_tax_amount || 0)),
         is_default: !!e.is_default,
+        tax_source: e.tax_source || null,
       };
     } else {
       mergedMap[k].taxable_amount = round2(
@@ -538,8 +540,18 @@ function computeMultiTaxDetails(
   const prevRemTaxSum = round2(prevRemBk.reduce((s, c) => s + c.tax_amount, 0));
   const reqItems = Array.isArray(refundItems) ? refundItems : [];
   const orderItems = Array.isArray(order.items) ? order.items : [];
+  const hasProductWiseSnapshot =
+    origBk.some((x) => x && x.tax_source === 'product_wise') ||
+    orderItems.some((oi) => {
+      const snap = parseJsonSafe(oi && oi.tax_breakdown, null);
+      if (!snap) return false;
+      if (snap.source === 'product_wise' || snap.product_tax_enabled) return true;
+      const arr = Array.isArray(snap.taxes) ? snap.taxes : Array.isArray(snap) ? snap : [];
+      return arr.some((t) => t && t.tax_source === 'product_wise');
+    });
+  const hasHeterogeneousItems = origBk.length > 1 || hasProductWiseSnapshot;
 
-  if (!nowAllRefunded && reqItems.length > 0 && orderItems.length > 0) {
+  if ((hasProductWiseSnapshot || (!nowAllRefunded && hasHeterogeneousItems) || !nowAllRefunded) && reqItems.length > 0 && orderItems.length > 0) {
     const oiMap = {};
     orderItems.forEach((oi) => {
       if (oi && oi.id != null) oiMap[Number(oi.id)] = oi;
