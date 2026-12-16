@@ -665,6 +665,20 @@ function TodayReportView({ res, bizName, rangeLabel }) {
   const zDiscount = parseFloat(zRev.discount) || 0;
   const zCoupons = parseFloat(zRev.coupons) || 0;
   const zGst = parseFloat(zRev.gst) || 0;
+  const zTaxBkRaw =
+    Array.isArray(zRev.tax_breakdown) && zRev.tax_breakdown.length > 0
+      ? zRev.tax_breakdown
+      : Array.isArray(sum.tax_breakdown)
+        ? sum.tax_breakdown
+        : [];
+  const zProductBasedTax =
+    zRev.product_based_tax !== undefined && zRev.product_based_tax !== null
+      ? parseFloat(zRev.product_based_tax) || 0
+      : sum.product_based_tax !== undefined && sum.product_based_tax !== null
+        ? parseFloat(sum.product_based_tax) || 0
+        : zTaxBkRaw
+            .filter((t) => t && t.tax_source === 'product_wise')
+            .reduce((s, t) => s + (parseFloat(t.tax_amount) || 0), 0);
   const zRoundOff = parseFloat(zRev.round_off !== undefined ? zRev.round_off : sum.round_off || 0) || 0;
   const zNetSales = zGross - zDiscount - zCoupons;
   const zTotalCollection = zNetSales + zGst + zRoundOff;
@@ -891,6 +905,10 @@ function TodayReportView({ res, bizName, rangeLabel }) {
                       </tr>
                     );
                   })}
+                <tr>
+                  <td>Product Based Tax</td>
+                  <td className="text-right rep-amount-green">{formatMoneyIN(zProductBasedTax)}</td>
+                </tr>
                 <tr>
                   <td>Round Off Adjustment</td>
                   <td className="text-right">{formatMoneyIN(zRoundOff)}</td>

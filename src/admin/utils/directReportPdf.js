@@ -169,6 +169,15 @@ function renderTodayPdfSections(doc, reportData) {
     const pctStr = Number.isFinite(tPct) && tPct > 0 ? ` (${parseFloat(tPct.toFixed(4))}%)` : '';
     zRows.push([`  -> ${t.name || 'Tax'}${pctStr}`, `+ ${fmtMoneyPdf(tAmt)}`]);
   }
+  const productBasedTaxVal =
+    z.product_based_tax !== undefined && z.product_based_tax !== null
+      ? parseFloat(z.product_based_tax) || 0
+      : sum.product_based_tax !== undefined && sum.product_based_tax !== null
+        ? parseFloat(sum.product_based_tax) || 0
+        : taxBk
+            .filter((t) => t && t.tax_source === 'product_wise')
+            .reduce((s, t) => s + (parseFloat(t.tax_amount) || 0), 0);
+  zRows.push(['Product Based Tax', fmtMoneyPdf(productBasedTaxVal)]);
 
   zRows.push(['Round Off Adjustment', fmtMoneyPdf(z.round_off)]);
   if (Number(z.round_up || 0) > 0) {
