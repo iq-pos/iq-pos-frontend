@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { HiXMark, HiCheck } from 'react-icons/hi2';
+import { isVariationOutOfStock } from '../utils/stockValidation';
 import { formatCurrency } from '../utils/modifierSelection';
 
 /**
@@ -42,7 +43,7 @@ export default function VariationModal({ product, onClose, onSelectVariation }) 
   }, [product, variations]);
 
   const [selectedByAttr, setSelectedByAttr] = useState(() => {
-    const def = variations.find((v) => v.is_default && v.stock_status !== 'OutOfStock') || variations[0];
+    const def = variations.find((v) => v.is_default && !isVariationOutOfStock(v)) || variations[0];
     const init = {};
     if (def && Array.isArray(def.options)) {
       for (const o of def.options) {
@@ -71,10 +72,7 @@ export default function VariationModal({ product, onClose, onSelectVariation }) 
     );
   }, [groups, variations, selectedByAttr]);
 
-  const isOutOfStock =
-    !matchedVariation ||
-    matchedVariation.stock_status === 'OutOfStock' ||
-    (Boolean(matchedVariation.track_stock) && (Number(matchedVariation.stock) || 0) <= 0);
+  const isOutOfStock = isVariationOutOfStock(matchedVariation);
 
   if (!product) return null;
 

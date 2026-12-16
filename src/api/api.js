@@ -484,6 +484,33 @@ export async function searchProducts(query, businessId = null, locationId = null
   });
 }
 
+export async function validateStocksApi({ items = [], businessId = null, locationId = null, excludeOrderId = null } = {}) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { success: true, valid: true, skipped: true };
+  }
+  const storedBiz = getStoredBusinessId();
+  const effectiveBiz = businessId || storedBiz;
+  const effectiveLoc = normalizePositiveIntId(locationId) || getStoredLocationId();
+  const payload = {
+    ...(effectiveBiz ? { business_id: effectiveBiz } : {}),
+    ...(effectiveLoc ? { location_id: Number(effectiveLoc) } : {}),
+    ...(excludeOrderId ? { exclude_order_id: Number(excludeOrderId) } : {}),
+    items,
+  };
+
+  return apiRequest('/api/stocks/validate', {
+    method: 'POST',
+    businessId: effectiveBiz,
+    locationId: effectiveLoc,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(effectiveBiz ? { 'x-business-id': effectiveBiz } : {}),
+      ...(effectiveLoc ? { 'x-location-id': effectiveLoc } : {}),
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function submitTableOrder(tableId, payload, token = '') {
   const storedBiz = getStoredBusinessId();
   const effectiveBiz = payload.business_id || payload.businessId || storedBiz;

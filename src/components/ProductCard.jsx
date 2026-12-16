@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { HiPlus, HiMinus } from 'react-icons/hi2';
 import { fetchImageBlobUrl } from '../api/api';
 import { getSelectableModifierSets, hasProductCustomizations } from '../utils/modifierSelection';
+import { isProductOutOfStock } from '../utils/stockValidation';
 
 function getDishIcon(name = '', type = '') {
   if (type === 'combo') return '🍱';
@@ -88,8 +89,10 @@ export default function ProductCard({
     !product.name.toLowerCase().includes('pork');
 
   const showImage = imgSrc && !imgError;
+  const outOfStock = isProductOutOfStock(product);
 
   const handleCardAction = () => {
+    if (outOfStock) return;
     if (isCombo) {
       onOpenComboModal(product);
     } else if (hasVariations && onOpenVariationModal) {
@@ -107,7 +110,10 @@ export default function ProductCard({
       <div
         className="product-card layout-2"
         onClick={handleCardAction}
-        style={{ cursor: 'pointer' }}
+        style={{
+          cursor: outOfStock ? 'not-allowed' : 'pointer',
+          opacity: outOfStock ? 0.65 : 1,
+        }}
       >
         {/* TOP: Image box with floating Veg/Type indicators */}
         <div className="product-img-frame-v2">
@@ -203,7 +209,21 @@ export default function ProductCard({
                 flexShrink: 0,
               }}
             >
-              {hasVariations && onOpenVariationModal && !isCombo ? (
+              {outOfStock ? (
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    color: '#dc2626',
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    padding: '4px 8px',
+                    borderRadius: '8px',
+                  }}
+                >
+                  Out of Stock
+                </span>
+              ) : hasVariations && onOpenVariationModal && !isCombo ? (
                 <button
                   type="button"
                   className={`btn-add-item-v2 ${qtyInCart > 0 ? 'added' : ''}`}
@@ -288,7 +308,10 @@ export default function ProductCard({
     <div
       className="product-card"
       onClick={handleCardAction}
-      style={{ cursor: 'pointer' }}
+      style={{
+        cursor: outOfStock ? 'not-allowed' : 'pointer',
+        opacity: outOfStock ? 0.65 : 1,
+      }}
     >
       {/* ── LEFT: Product Image & Fallback ── */}
       <div className="product-card-left">
@@ -353,7 +376,21 @@ export default function ProductCard({
           </div>
 
           <div className="product-action-btn-wrap" onClick={(e) => e.stopPropagation()}>
-            {hasVariations && onOpenVariationModal && !isCombo ? (
+            {outOfStock ? (
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  color: '#dc2626',
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  padding: '4px 8px',
+                  borderRadius: '8px',
+                }}
+              >
+                Out of Stock
+              </span>
+            ) : hasVariations && onOpenVariationModal && !isCombo ? (
               <button
                 className={`btn-add-item ${qtyInCart > 0 ? 'added' : ''}`}
                 onClick={() => onOpenVariationModal(product)}

@@ -15,6 +15,7 @@ import {
   fetchPaymentMethods,
   fetchProducts,
   searchProducts,
+  validateStocksApi,
   submitTableOrder,
   submitTakeawayOrder,
   customerRegister,
@@ -34,6 +35,12 @@ import {
 // Calculation Utilities (exact parity with POS OrderPricing)
 import { calculateCartTotals, round2 } from './utils/pricing';
 import { buildCartSignature, buildOrderItemPayload } from './utils/modifierSelection';
+import {
+  buildTrackedValidationPayload,
+  formatOutOfStockError,
+  isOutOfStockResponse,
+  isTrackStockEnabled,
+} from './utils/stockValidation';
 
 // Socket (Smart Ordering real-time — only active when Delivery module is enabled)
 import {
@@ -1660,6 +1667,9 @@ const handleAddToCart = (product, selectionOrModifiers = null) => {
         unitPrice,
         quantity: addQty,
         total: round2(unitPrice * addQty),
+        track_stock: isTrackStockEnabled(
+          selectedVariation ? selectedVariation.track_stock : product.track_stock
+        ),
         modifier_entries: modifierEntries,
         combo_selections: comboSelections,
         modifiers: legacyModifiers,
@@ -1758,6 +1768,20 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
     setIsPlacingOrder(true);
     setOrderError('');
     try {
+      const trackedItems = buildTrackedValidationPayload(cart, products);
+      if (trackedItems.length > 0) {
+        const check = await validateStocksApi({
+          items: trackedItems,
+          businessId: businessId || null,
+          locationId: locationId ? Number(locationId) : null,
+        });
+        if (!check || check.valid !== true) {
+          setOrderError(formatOutOfStockError(check));
+          loadProducts(1, selectedCategory, false);
+          return;
+        }
+      }
+
       const orderItemsPayload = cart.map((item) => buildOrderItemPayload(item));
       const delPayload = {
         business_id: businessId || null,
@@ -1769,9 +1793,15 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
       const data = await placeDeliveryOrder(delPayload, token);
       if (data && data.success && data.order) {
         setCart([]);
+        loadProducts(1, selectedCategory, false);
         navigateTo('/orders');
       } else {
-        setOrderError(data?.message || 'Failed to place delivery order.');
+        if (isOutOfStockResponse(data)) {
+          setOrderError(formatOutOfStockError(data));
+          loadProducts(1, selectedCategory, false);
+        } else {
+          setOrderError(data?.message || 'Failed to place delivery order.');
+        }
       }
     } catch (err) {
       console.error('Delivery order placement error:', err);
@@ -1807,9 +1837,23 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
 
   try {
     const orderItemsPayload = cart.map((item) => buildOrderItemPayload(item));
+    const trackedItems = buildTrackedValidationPayload(cart, products);
 
     // ── Takeaway & Static QR Flow: POS Quick Sale Completion ──
     if (usesTakeawayPayment) {
+      if (trackedItems.length > 0) {
+        const check = await validateStocksApi({
+          items: trackedItems,
+          businessId: businessId || null,
+          locationId: locationId ? Number(locationId) : null,
+        });
+        if (!check || check.valid !== true) {
+          setOrderError(formatOutOfStockError(check));
+          loadProducts(1, selectedCategory, false);
+          return;
+        }
+      }
+
       const chosenPayment = validPayment ? validPayment.name : (effectivePayment || 'Card');
       const takeawayPayload = {
         business_id: businessId || null,
@@ -1844,13 +1888,19 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
           is_takeaway: Boolean(isTakeaway),
         };
         setCart([]);
+        loadProducts(1, selectedCategory, false);
         setCompletedTakeawayOrder(completedOrderPayload);
         try {
           sessionStorage.setItem(`smart_ordering_takeaway_order_${scopedSuffix}`, JSON.stringify(completedOrderPayload));
         } catch { }
         setViewMode('takeaway_success');
       } else {
-        setOrderError(data?.message || 'Network error connecting to restaurant server. Please check your connection and try again.');
+        if (isOutOfStockResponse(data)) {
+          setOrderError(formatOutOfStockError(data));
+          loadProducts(1, selectedCategory, false);
+        } else {
+          setOrderError(data?.message || 'Network error connecting to restaurant server. Please check your connection and try again.');
+        }
       }
       return;
     }
@@ -1865,6 +1915,18 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
     }
 
     const effectiveOrderLoc = locationId || tableInfo?.location_id || null;
+    if (trackedItems.length > 0) {
+      const check = await validateStocksApi({
+        items: trackedItems,
+        businessId: businessId || tableInfo?.business_id || null,
+        locationId: effectiveOrderLoc ? Number(effectiveOrderLoc) : null,
+      });
+      if (!check || check.valid !== true) {
+        setOrderError(formatOutOfStockError(check));
+        loadProducts(1, selectedCategory, false);
+        return;
+      }
+    }
     const payload = {
       business_id: businessId || tableInfo?.business_id || null,
       ...(effectiveOrderLoc ? { location_id: Number(effectiveOrderLoc) } : {}),
@@ -1897,8 +1959,12 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
 
     if (data.success && data.order) {
       setCart([]);
+      loadProducts(1, selectedCategory, false);
       setActiveOrder(data.order);
       setViewMode('current_order');
+    } else if (isOutOfStockResponse(data)) {
+      setOrderError(formatOutOfStockError(data));
+      loadProducts(1, selectedCategory, false);
     } else if (
       data &&
       (data.expired === true ||
