@@ -78,8 +78,6 @@ import OrdersView from './pages/OrdersView';
 import DeliveryHistoryView from './pages/DeliveryHistoryView';
 import AdminPortalApp from './admin/AdminPortalApp';
 import SuperAdminApp from './superadmin/SuperAdminApp';
-import DeliveryPartnerApp from './pages/DeliveryPartnerApp';
-import { isDeliveryPartnerPath } from './utils/deliveryPartnerRoute';
 import { isSuperAdminPath } from './superadmin/superAdminRoutes';
 
 function getScopedStorageSuffix(businessId, locationId) {
@@ -2624,9 +2622,6 @@ function App() {
   }
   if (pathname.startsWith('/admin/portal')) {
     return <AdminPortalApp />;
-  }
-  if (isDeliveryPartnerPath(pathname)) {
-    return <DeliveryPartnerApp />;
   }
   return <SmartOrderingApp />;
 }

@@ -1,10 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  FiCheck,
   FiCheckCircle,
-  FiCopy,
   FiEdit2,
-  FiExternalLink,
   FiPhone,
   FiPlus,
   FiRefreshCw,
@@ -41,28 +38,11 @@ export default function DeliveryPartnersPage({ businessId }) {
   const [formErr, setFormErr] = useState('');
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState(null);
-  const [copiedPortalUrl, setCopiedPortalUrl] = useState(false);
 
   const activeLocObj = useMemo(
     () => locations.find((l) => Number(l.id) === Number(writeLocationId)) || null,
     [locations, writeLocationId]
   );
-
-  const partnerPortalUrl = useMemo(() => {
-    if (typeof window === 'undefined' || !businessId || !writeLocationId) return '';
-    return `${window.location.origin}/delivery/partner/${encodeURIComponent(businessId)}/${encodeURIComponent(writeLocationId)}`;
-  }, [businessId, writeLocationId]);
-
-  const handleCopyPortalUrl = async () => {
-    if (!partnerPortalUrl) return;
-    try {
-      await navigator.clipboard.writeText(partnerPortalUrl);
-      setCopiedPortalUrl(true);
-      setTimeout(() => setCopiedPortalUrl(false), 1800);
-    } catch {
-      toast('Copy the URL manually from the bar.', 'error');
-    }
-  };
 
   const loadPartners = async () => {
     if (!writeLocationId) {
@@ -229,37 +209,6 @@ export default function DeliveryPartnersPage({ businessId }) {
           </button>
         </div>
       </header>
-
-      {partnerPortalUrl && (
-        <section className="so-card" style={{ marginBottom: 16, padding: '14px 18px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <div style={{ minWidth: 0, flex: '1 1 320px' }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 4 }}>
-                Delivery Partner Login URL ({activeLocObj?.name || `Location #${writeLocationId}`})
-              </div>
-              <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a', wordBreak: 'break-all' }}>
-                {partnerPortalUrl}
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <button type="button" className="adm-btn adm-btn-secondary" onClick={handleCopyPortalUrl}>
-                {copiedPortalUrl ? <FiCheck /> : <FiCopy />}
-                <span>{copiedPortalUrl ? 'Copied' : 'Copy URL'}</span>
-              </button>
-              <a
-                href={partnerPortalUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="adm-btn adm-btn-primary"
-                style={{ textDecoration: 'none' }}
-              >
-                <FiExternalLink />
-                <span>Open</span>
-              </a>
-            </div>
-          </div>
-        </section>
-      )}
 
       <div className="so-summary-grid">
         <div className="so-summary-card">

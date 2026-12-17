@@ -14,17 +14,8 @@ import {
   HiOutlineBuildingStorefront,
   HiExclamationTriangle,
   HiCheckCircle,
-  HiOutlineMapPin,
 } from 'react-icons/hi2';
-import {
-  updateCustomerProfile,
-  fetchCustomerLocation,
-  updateCustomerLocation,
-  getStoredBusinessId,
-  getStoredLocationId,
-} from '../api/api';
-import EmbeddedGoogleMap from '../components/EmbeddedGoogleMap';
-import { formatLatLng, isValidLatLng, parseNullableCoord } from '../utils/geo';
+import { updateCustomerProfile, getStoredBusinessId, getStoredLocationId } from '../api/api';
 
 export default function AccountView({
   customer,
@@ -55,12 +46,6 @@ export default function AccountView({
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
-  // Customer delivery map picker state
-  const [showLocationMap, setShowLocationMap] = useState(false);
-  const [pickedLat, setPickedLat] = useState(() => parseNullableCoord(customer?.latitude));
-  const [pickedLng, setPickedLng] = useState(() => parseNullableCoord(customer?.longitude));
-  const [isSavingLocation, setIsSavingLocation] = useState(false);
-
   useEffect(() => {
     if (customer && !isEditing) {
       setEditName(customer.name || '');
@@ -68,44 +53,8 @@ export default function AccountView({
       setEditEmail(customer.email || '');
       setEditDob(customer.dob ? String(customer.dob).slice(0, 10) : '');
       setEditAddress(customer.address || '');
-      if (isValidLatLng(customer.latitude, customer.longitude)) {
-        setPickedLat(parseNullableCoord(customer.latitude));
-        setPickedLng(parseNullableCoord(customer.longitude));
-      }
     }
   }, [customer, isEditing]);
-
-  useEffect(() => {
-    let active = true;
-    async function syncSavedLocation() {
-      if (!customer?.id || !token) return;
-      try {
-        const storedBiz = businessId || getStoredBusinessId();
-        const storedLoc = locationId || getStoredLocationId();
-        const res = await fetchCustomerLocation({ businessId: storedBiz, locationId: storedLoc }, token);
-        if (!active || !res?.success) return;
-        if (isValidLatLng(res.latitude, res.longitude)) {
-          const lat = parseNullableCoord(res.latitude);
-          const lng = parseNullableCoord(res.longitude);
-          setPickedLat(lat);
-          setPickedLng(lng);
-          if (
-            onUpdateCustomer &&
-            (parseNullableCoord(customer.latitude) !== lat || parseNullableCoord(customer.longitude) !== lng)
-          ) {
-            onUpdateCustomer({ ...customer, latitude: lat, longitude: lng });
-          }
-        }
-      } catch {
-        // silent fallback to cached customer object
-      }
-    }
-    syncSavedLocation();
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customer?.id, token]);
 
   if (!customer) {
     if (isGuest) {
@@ -241,7 +190,6 @@ export default function AccountView({
   }
 
   const handleStartEdit = () => {
-    setShowLocationMap(false);
     setEditName(customer.name || '');
     setEditPhone(customer.phone || '');
     setEditEmail(customer.email || '');
@@ -317,60 +265,6 @@ export default function AccountView({
       setIsSaving(false);
     }
   };
-
-  const handleToggleLocationMap = () => {
-    setErrorMessage('');
-    setSuccessMessage('');
-    setIsEditing(false);
-    setShowLocationMap((prev) => {
-      const next = !prev;
-      if (next && isValidLatLng(customer?.latitude, customer?.longitude)) {
-        setPickedLat(parseNullableCoord(customer.latitude));
-        setPickedLng(parseNullableCoord(customer.longitude));
-      }
-      return next;
-    });
-  };
-
-  const handleSaveCustomerLocation = async () => {
-    setErrorMessage('');
-    setSuccessMessage('');
-    if (!isValidLatLng(pickedLat, pickedLng)) {
-      setErrorMessage('Please search or tap on the map to choose your delivery location.');
-      return;
-    }
-
-    setIsSavingLocation(true);
-    try {
-      const storedBiz = businessId || getStoredBusinessId();
-      const storedLoc = locationId || getStoredLocationId();
-      const res = await updateCustomerLocation(
-        {
-          latitude: pickedLat,
-          longitude: pickedLng,
-          ...(storedBiz ? { business_id: storedBiz } : {}),
-          ...(storedLoc ? { location_id: Number(storedLoc) } : {}),
-        },
-        token
-      );
-      if (res && res.success && res.customer) {
-        if (onUpdateCustomer) {
-          onUpdateCustomer(res.customer);
-        }
-        setSuccessMessage('Delivery location coordinates saved successfully!');
-        setShowLocationMap(false);
-      } else {
-        setErrorMessage(res?.message || 'Failed to save delivery location. Please try again.');
-      }
-    } catch {
-      setErrorMessage('Network error while saving delivery location. Please try again.');
-    } finally {
-      setIsSavingLocation(false);
-    }
-  };
-
-  const hasSavedCoords = isValidLatLng(customer?.latitude, customer?.longitude);
-  const hasPickedCoords = isValidLatLng(pickedLat, pickedLng);
 
   return (
     <div className="animate-fade-in" style={{ width: '100%', maxWidth: '580px', margin: '0 auto' }}>
@@ -907,35 +801,6 @@ export default function AccountView({
               </span>
             </div>
 
-            {/* Saved Map Location */}
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '12px',
-                padding: '12px 0',
-                borderBottom: '1px solid var(--border, #e2e8f0)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <HiOutlineMapPin size={16} color={hasSavedCoords ? '#059669' : '#64748b'} />
-                <span style={{ fontSize: '13.5px', color: 'var(--text-muted, #64748b)', fontWeight: 600 }}>
-                  Map Location:
-                </span>
-              </div>
-              <span
-                style={{
-                  fontSize: '13px',
-                  color: hasSavedCoords ? '#065f46' : '#94a3b8',
-                  fontWeight: 700,
-                  textAlign: 'right',
-                }}
-              >
-                {hasSavedCoords ? formatLatLng(customer.latitude, customer.longitude) : 'Not added'}
-              </span>
-            </div>
-
             {/* Ordering Mode / Table */}
             <div
               style={{
@@ -962,47 +827,8 @@ export default function AccountView({
               </span>
             </div>
 
-            {/* Add Location & Edit Profile Triggers */}
-            <div
-              style={{
-                marginTop: '12px',
-                paddingTop: '12px',
-                borderTop: '1px dashed var(--border, #e2e8f0)',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '10px',
-                flexWrap: 'wrap',
-              }}
-            >
-              <button
-                type="button"
-                id="account-add-location-btn"
-                onClick={handleToggleLocationMap}
-                style={{
-                  background: showLocationMap ? '#0f172a' : '#ecfdf5',
-                  border: `1.5px solid ${showLocationMap ? '#0f172a' : '#10b981'}`,
-                  color: showLocationMap ? '#ffffff' : '#047857',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '7px 12px',
-                  borderRadius: '8px',
-                }}
-              >
-                <HiOutlineMapPin size={16} />
-                <span>
-                  {showLocationMap
-                    ? 'Close Map'
-                    : hasSavedCoords
-                      ? 'Update Location'
-                      : 'Add Location'}
-                </span>
-              </button>
-
+            {/* Edit Profile Button Trigger */}
+            <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px dashed var(--border, #e2e8f0)', textAlign: 'right' }}>
               <button
                 type="button"
                 onClick={handleStartEdit}
@@ -1025,84 +851,6 @@ export default function AccountView({
                 <span>Edit Profile</span>
               </button>
             </div>
-
-            {showLocationMap && (
-              <div
-                style={{
-                  marginTop: '16px',
-                  padding: '14px',
-                  borderRadius: '14px',
-                  background: '#ffffff',
-                  border: '1.5px solid #cbd5e1',
-                }}
-              >
-                <div style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a', marginBottom: '4px' }}>
-                  Select Your Delivery Location
-                </div>
-                <div style={{ fontSize: '12.5px', color: '#64748b', marginBottom: '12px' }}>
-                  Search your address or drag the marker on the map to pin your exact drop-off point.
-                </div>
-
-                <EmbeddedGoogleMap
-                  mode="picker"
-                  latitude={customer.latitude}
-                  longitude={customer.longitude}
-                  markerTitle="My Delivery Location"
-                  height={300}
-                  onLocationSelect={(lat, lng) => {
-                    setPickedLat(lat);
-                    setPickedLng(lng);
-                  }}
-                />
-
-                <div style={{ display: 'flex', gap: '10px', marginTop: '12px' }}>
-                  <button
-                    type="button"
-                    disabled={!hasPickedCoords || isSavingLocation}
-                    onClick={handleSaveCustomerLocation}
-                    style={{
-                      flex: 1,
-                      minHeight: '42px',
-                      padding: '9px 14px',
-                      borderRadius: '10px',
-                      background: hasPickedCoords
-                        ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)'
-                        : '#e2e8f0',
-                      color: hasPickedCoords ? '#ffffff' : '#94a3b8',
-                      border: 'none',
-                      fontSize: '13.5px',
-                      fontWeight: 700,
-                      cursor: !hasPickedCoords || isSavingLocation ? 'not-allowed' : 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <HiCheck size={17} />
-                    <span>{isSavingLocation ? 'Saving...' : 'Save Location'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSavingLocation}
-                    onClick={() => setShowLocationMap(false)}
-                    style={{
-                      minHeight: '42px',
-                      padding: '9px 14px',
-                      borderRadius: '10px',
-                      background: '#ffffff',
-                      color: '#64748b',
-                      border: '1.5px solid #cbd5e1',
-                      fontSize: '13.5px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         )}
 
