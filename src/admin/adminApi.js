@@ -14,7 +14,7 @@ export function resolveAdminApiBase() {
       return `${proto}//${host}:5000`;
     }
   }
-  return 'http://localhost:5000';
+  return 'https://admin.iqpos.in/';
 }
 
 export const ADMIN_API_BASE = resolveAdminApiBase();

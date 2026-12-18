@@ -12,7 +12,7 @@ export function resolveSuperAdminApiBase() {
       return `${proto}//${host}:5000`;
     }
   }
-  return 'http://localhost:5000';
+  return 'https://admin.iqpos.in/';
 }
 
 export const SUPER_ADMIN_API_BASE = resolveSuperAdminApiBase();
