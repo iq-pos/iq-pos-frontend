@@ -1,14 +1,8 @@
 function resolveDefaultApiBase() {
   if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_URL) {
-    return import.meta.env.VITE_API_URL;
+    return String(import.meta.env.VITE_API_URL).replace(/\/+$/, '');
   }
-  if (typeof window !== 'undefined' && window.location?.hostname) {
-    const host = window.location.hostname;
-    if (host === 'localhost' || host === '127.0.0.1' || /^(\d{1,3}\.){3}\d{1,3}$/.test(host)) {
-      return `${window.location.protocol === 'https:' ? 'https:' : 'http:'}//${host}:5000`;
-    }
-  }
-  return 'http://localhost:5000';
+  return 'https://admin.iqpos.in';
 }
 
 export const API_BASE = resolveDefaultApiBase();

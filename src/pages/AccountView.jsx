@@ -14,8 +14,10 @@ import {
   HiOutlineBuildingStorefront,
   HiExclamationTriangle,
   HiCheckCircle,
+  HiMapPin,
 } from 'react-icons/hi2';
 import { updateCustomerProfile, getStoredBusinessId, getStoredLocationId } from '../api/api';
+import CustomerLocationPickerModal from '../components/CustomerLocationPickerModal';
 
 export default function AccountView({
   customer,
@@ -45,6 +47,8 @@ export default function AccountView({
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+  const [locationModalOpen, setLocationModalOpen] = useState(false);
+  const [savingLocation, setSavingLocation] = useState(false);
 
   useEffect(() => {
     if (customer && !isEditing) {
@@ -263,6 +267,50 @@ export default function AccountView({
       setErrorMessage('Network error while updating profile. Please try again.');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const hasSavedLocation =
+    customer?.latitude !== null &&
+    customer?.latitude !== undefined &&
+    customer?.longitude !== null &&
+    customer?.longitude !== undefined &&
+    Number.isFinite(Number(customer.latitude)) &&
+    Number.isFinite(Number(customer.longitude));
+
+  const handleSaveLocation = async (picked) => {
+    setErrorMessage('');
+    setSuccessMessage('');
+    setSavingLocation(true);
+    try {
+      const storedBiz = businessId || getStoredBusinessId();
+      const storedLoc = locationId || getStoredLocationId();
+      const payload = {
+        customer_id: customer.id,
+        name: customer.name,
+        phone: customer.phone,
+        latitude: picked.latitude,
+        longitude: picked.longitude,
+        place_id: picked.place_id || null,
+        formatted_address: picked.formatted_address || null,
+        ...(picked.formatted_address && !customer.address
+          ? { address: picked.formatted_address }
+          : {}),
+        ...(storedBiz ? { business_id: storedBiz } : {}),
+        ...(storedLoc ? { location_id: Number(storedLoc) } : {}),
+      };
+      const res = await updateCustomerProfile(payload, token);
+      if (res && res.success && res.customer) {
+        setSuccessMessage('Delivery location saved successfully!');
+        if (onUpdateCustomer) onUpdateCustomer(res.customer);
+        setLocationModalOpen(false);
+      } else {
+        setErrorMessage(res?.message || 'Failed to save location. Please try again.');
+      }
+    } catch {
+      setErrorMessage('Network error while saving location. Please try again.');
+    } finally {
+      setSavingLocation(false);
     }
   };
 
@@ -801,6 +849,55 @@ export default function AccountView({
               </span>
             </div>
 
+            {/* Saved Map Pin / Add Location */}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '12px',
+                padding: '12px 0',
+                borderBottom: '1px solid var(--border, #e2e8f0)',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ minWidth: 0, flex: '1 1 180px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '2px' }}>
+                  <HiMapPin size={16} color={hasSavedLocation ? '#16a34a' : '#64748b'} />
+                  <span style={{ fontSize: '13.5px', color: 'var(--text-muted, #64748b)', fontWeight: 600 }}>
+                    Delivery Location Pin:
+                  </span>
+                </div>
+                <div style={{ fontSize: '12.5px', color: hasSavedLocation ? '#0f172a' : '#94a3b8', fontWeight: 600, wordBreak: 'break-word' }}>
+                  {hasSavedLocation
+                    ? (customer.formatted_address || `${Number(customer.latitude).toFixed(5)}, ${Number(customer.longitude).toFixed(5)}`)
+                    : 'Not added (optional)'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLocationModalOpen(true)}
+                style={{
+                  minHeight: '36px',
+                  padding: '6px 12px',
+                  borderRadius: '10px',
+                  border: hasSavedLocation ? '1px solid #bbf7d0' : '1px solid #16a34a',
+                  background: hasSavedLocation ? '#f0fdf4' : '#16a34a',
+                  color: hasSavedLocation ? '#15803d' : '#ffffff',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <HiMapPin size={14} />
+                <span>{hasSavedLocation ? 'Update Location' : 'Add Location'}</span>
+              </button>
+            </div>
+
             {/* Ordering Mode / Table */}
             <div
               style={{
@@ -925,6 +1022,17 @@ export default function AccountView({
           </button>
         </div>
       </div>
+
+      <CustomerLocationPickerModal
+        open={locationModalOpen}
+        initialLatitude={customer?.latitude ?? null}
+        initialLongitude={customer?.longitude ?? null}
+        initialAddress={customer?.formatted_address || customer?.address || ''}
+        initialPlaceId={customer?.place_id || null}
+        saving={savingLocation}
+        onClose={() => setLocationModalOpen(false)}
+        onSave={handleSaveLocation}
+      />
     </div>
   );
 }

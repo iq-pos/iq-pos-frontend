@@ -7,14 +7,7 @@ export function resolveAdminApiBase() {
   if (import.meta.env.VITE_API_URL) {
     return String(import.meta.env.VITE_API_URL).replace(/\/+$/, '');
   }
-  if (typeof window !== 'undefined' && window.location?.hostname) {
-    const host = window.location.hostname;
-    if (host === 'localhost' || host === '127.0.0.1' || /^(\d{1,3}\.){3}\d{1,3}$/.test(host)) {
-      const proto = window.location.protocol === 'https:' ? 'https:' : 'http:';
-      return `${proto}//${host}:5000`;
-    }
-  }
-  return 'http://localhost:5000';
+  return 'https://admin.iqpos.in';
 }
 
 export const ADMIN_API_BASE = resolveAdminApiBase();

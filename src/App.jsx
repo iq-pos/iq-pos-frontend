@@ -78,6 +78,7 @@ import OrdersView from './pages/OrdersView';
 import DeliveryHistoryView from './pages/DeliveryHistoryView';
 import AdminPortalApp from './admin/AdminPortalApp';
 import SuperAdminApp from './superadmin/SuperAdminApp';
+import DeliveryPartnerApp from './partner/DeliveryPartnerApp';
 import { isSuperAdminPath } from './superadmin/superAdminRoutes';
 
 function getScopedStorageSuffix(businessId, locationId) {
@@ -1789,6 +1790,12 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
         items: orderItemsPayload,
         delivery_address: cleanAddr,
         payment_method: effectivePayment || 'Cash on Delivery',
+        ...(customer?.latitude != null && customer?.longitude != null
+          ? {
+              delivery_latitude: Number(customer.latitude),
+              delivery_longitude: Number(customer.longitude),
+            }
+          : {}),
       };
       const data = await placeDeliveryOrder(delPayload, token);
       if (data && data.success && data.order) {
@@ -2622,6 +2629,9 @@ function App() {
   }
   if (pathname.startsWith('/admin/portal')) {
     return <AdminPortalApp />;
+  }
+  if (pathname.startsWith('/delivery-partner')) {
+    return <DeliveryPartnerApp />;
   }
   return <SmartOrderingApp />;
 }
