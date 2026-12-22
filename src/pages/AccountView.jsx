@@ -28,6 +28,7 @@ export default function AccountView({
   businessId = null,
   locationId = null,
   isTakeaway = false,
+  locationMapEnabled = false,
   onLogout,
   onOpenAuth,
   onUpdateCustomer,
@@ -59,6 +60,12 @@ export default function AccountView({
       setEditAddress(customer.address || '');
     }
   }, [customer, isEditing]);
+
+  useEffect(() => {
+    if (!locationMapEnabled && locationModalOpen) {
+      setLocationModalOpen(false);
+    }
+  }, [locationMapEnabled, locationModalOpen]);
 
   if (!customer) {
     if (isGuest) {
@@ -849,7 +856,8 @@ export default function AccountView({
               </span>
             </div>
 
-            {/* Saved Map Pin / Add Location */}
+            {/* Saved Map Pin / Add Location (gated by Super Admin module_location_map) */}
+            {locationMapEnabled && (
             <div
               style={{
                 display: 'flex',
@@ -897,6 +905,7 @@ export default function AccountView({
                 <span>{hasSavedLocation ? 'Update Location' : 'Add Location'}</span>
               </button>
             </div>
+            )}
 
             {/* Ordering Mode / Table */}
             <div
@@ -1023,16 +1032,18 @@ export default function AccountView({
         </div>
       </div>
 
-      <CustomerLocationPickerModal
-        open={locationModalOpen}
-        initialLatitude={customer?.latitude ?? null}
-        initialLongitude={customer?.longitude ?? null}
-        initialAddress={customer?.formatted_address || customer?.address || ''}
-        initialPlaceId={customer?.place_id || null}
-        saving={savingLocation}
-        onClose={() => setLocationModalOpen(false)}
-        onSave={handleSaveLocation}
-      />
+      {locationMapEnabled && (
+        <CustomerLocationPickerModal
+          open={locationModalOpen}
+          initialLatitude={customer?.latitude ?? null}
+          initialLongitude={customer?.longitude ?? null}
+          initialAddress={customer?.formatted_address || customer?.address || ''}
+          initialPlaceId={customer?.place_id || null}
+          saving={savingLocation}
+          onClose={() => setLocationModalOpen(false)}
+          onSave={handleSaveLocation}
+        />
+      )}
     </div>
   );
 }

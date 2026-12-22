@@ -12,6 +12,7 @@ import {
   FiHash,
   FiLayers,
   FiMail,
+  FiMapPin,
   FiPercent,
   FiPhone,
   FiPrinter,
@@ -96,6 +97,13 @@ const MODULE_DEFINITIONS = [
     desc: 'Per-product tax rules alongside Global Tax Group or Overall Tax.',
     locked: false,
     icon: FiPercent,
+  },
+  {
+    key: 'module_location_map',
+    name: 'Location & Maps',
+    desc: 'Google Maps pins, POS delivery route & ETA view, customer Add Location, and Delivery Partner navigation.',
+    locked: false,
+    icon: FiMapPin,
   },
 ];
 

@@ -155,6 +155,18 @@ const MODULE_ITEMS = [
     },
     locked: false,
   },
+  {
+    key: 'module_location_map',
+    title: 'Location & Maps',
+    desc: 'Google Maps pins, POS delivery route & ETA view, customer Add Location, and Delivery Partner navigation.',
+    icon: FaLocationDot,
+    iconStyle: {
+      background: 'rgba(37, 99, 235, 0.15)',
+      color: '#2563eb',
+      borderColor: 'rgba(37, 99, 235, 0.3)',
+    },
+    locked: false,
+  },
 ];
 
 function extractModules(obj) {
@@ -169,6 +181,7 @@ function extractModules(obj) {
     module_smart_ordering: Boolean(obj?.module_smart_ordering),
     module_sales_commission: Boolean(obj?.module_sales_commission),
     module_product_tax: Boolean(obj?.module_product_tax),
+    module_location_map: Boolean(obj?.module_location_map),
   };
 }
 

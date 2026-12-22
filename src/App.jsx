@@ -405,6 +405,12 @@ function SmartOrderingApp() {
         .then((res) => {
           if (isMounted && res && res.success) {
             setDeliveryAssets(res);
+            if (typeof res.module_location_map === 'boolean') {
+              setSettings((prev) => ({
+                ...prev,
+                module_location_map: res.module_location_map,
+              }));
+            }
           }
         })
         .catch((err) => console.warn('Could not fetch delivery config:', err));
@@ -947,6 +953,7 @@ function SmartOrderingApp() {
             guest_login_enabled: data.guest_login_enabled !== false,
             smart_ordering_base_url: data.smart_ordering_base_url || prev.smart_ordering_base_url || '',
             enable_delivery_module: !!data.enable_delivery_module,
+            module_location_map: Boolean(data.module_location_map),
           }));
         }
 
@@ -2445,6 +2452,7 @@ return (
         businessId={businessId}
         locationId={locationId}
         isTakeaway={isTakeaway || isDelivery}
+        locationMapEnabled={Boolean(settings?.module_location_map)}
         onLogout={handleLogout}
         onOpenAuth={() => setShowAuthModal(true)}
         onUpdateCustomer={(updated) => {

@@ -101,6 +101,7 @@ export default function DeliveryPartnerApp() {
   const [loginError, setLoginError] = useState('');
 
   const [orders, setOrders] = useState([]);
+  const [locationMapEnabled, setLocationMapEnabled] = useState(false);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [ordersError, setOrdersError] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
@@ -113,6 +114,7 @@ export default function DeliveryPartnerApp() {
     setToken('');
     setPartner(null);
     setOrders([]);
+    setLocationMapEnabled(false);
     setSelectedOrder(null);
     try {
       localStorage.removeItem(tokenKey);
@@ -150,6 +152,7 @@ export default function DeliveryPartnerApp() {
           return;
         }
         const list = Array.isArray(data.orders) ? data.orders : [];
+        setLocationMapEnabled(Boolean(data.module_location_map));
         setOrders(list);
         setSelectedOrder((prev) =>
           prev ? list.find((o) => o.id === prev.id) || prev : null
@@ -196,6 +199,7 @@ export default function DeliveryPartnerApp() {
       }
       setToken(data.token);
       setPartner(data.partner || null);
+      setLocationMapEnabled(Boolean(data.module_location_map));
       try {
         localStorage.setItem(tokenKey, data.token);
         localStorage.setItem(partnerKey, JSON.stringify(data.partner || null));
@@ -423,8 +427,8 @@ export default function DeliveryPartnerApp() {
                 </div>
               </div>
 
-              {/* View Location shown ONLY when customer latitude & longitude are available */}
-              {hasValidLatLng(selectedOrder) && (
+              {/* View Location shown ONLY when module_location_map is enabled AND customer coordinates are available */}
+              {locationMapEnabled && hasValidLatLng(selectedOrder) && (
                 <a
                   href={buildGoogleMapsNavUrl(
                     selectedOrder.delivery_latitude,
@@ -535,7 +539,7 @@ export default function DeliveryPartnerApp() {
                     <span style={{ fontWeight: 800, fontSize: 14.5, color: '#15803d' }}>
                       {Number(ord.grand_total || 0).toFixed(2)} ({ord.payment_status})
                     </span>
-                    {hasValidLatLng(ord) && (
+                    {locationMapEnabled && hasValidLatLng(ord) && (
                       <span className="dp-badge dp-badge-active">
                         <FiNavigation size={11} /> GPS Ready
                       </span>
