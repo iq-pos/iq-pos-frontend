@@ -22,6 +22,7 @@ import {
   FaLock,
   FaMagnifyingGlass,
   FaMobileScreenButton,
+  FaMotorcycle,
   FaPause,
   FaPercent,
   FaPlay,
@@ -180,14 +181,25 @@ const MODULE_ITEMS = [
     },
     locked: false,
   },
+  {
+    key: 'module_food_delivery',
+    title: 'Food Delivery',
+    desc: 'Controls visibility of the Delivery option in the IQ POS application sidebar.',
+    icon: FaMotorcycle,
+    iconStyle: {
+      background: 'rgba(249, 115, 22, 0.15)',
+      color: '#f97316',
+      borderColor: 'rgba(249, 115, 22, 0.3)',
+    },
+    locked: false,
+  },
 ];
 
 function extractModules(obj) {
-  const rawOnline = obj?.module_online_mode;
-  const onlineMode =
-    rawOnline === undefined || rawOnline === null
+  const parseDefaultTrue = (raw) =>
+    raw === undefined || raw === null
       ? true
-      : (rawOnline === true || rawOnline === 1 || rawOnline === '1' || rawOnline === 'true');
+      : (raw === true || raw === 1 || raw === '1' || raw === 'true');
   return {
     module_dine_in: Boolean(obj?.module_dine_in),
     module_quick_sale: true,
@@ -200,7 +212,8 @@ function extractModules(obj) {
     module_sales_commission: Boolean(obj?.module_sales_commission),
     module_product_tax: Boolean(obj?.module_product_tax),
     module_location_map: Boolean(obj?.module_location_map),
-    module_online_mode: onlineMode,
+    module_online_mode: parseDefaultTrue(obj?.module_online_mode),
+    module_food_delivery: parseDefaultTrue(obj?.module_food_delivery),
   };
 }
 
