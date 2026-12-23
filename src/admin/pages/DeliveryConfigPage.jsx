@@ -78,8 +78,8 @@ export default function DeliveryConfigPage({ businessId }) {
   );
 
   const storefrontUrl = useMemo(() => {
-    if (typeof window === 'undefined' || !businessId || !writeLocationId) return '';
-    return `${window.location.origin}/?delivery&business_id=${encodeURIComponent(businessId)}&location_id=${encodeURIComponent(writeLocationId)}`;
+    if (!businessId || !writeLocationId) return '';
+    return `https://iq-smart-order.vercel.app/?delivery=&business_id=${encodeURIComponent(businessId)}&location_id=${encodeURIComponent(writeLocationId)}`;
   }, [businessId, writeLocationId]);
 
   const applyConfigState = (cfg) => {
