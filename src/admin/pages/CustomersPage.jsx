@@ -24,7 +24,7 @@ export default function CustomersPage({ businessId, onNavigate }) {
 
   const [requirePassword, setRequirePassword] = useState(false);
   const [enableDelivery, setEnableDelivery] = useState(false);
-  const [baseUrl, setBaseUrl] = useState('https://iq-smart-order.vercel.app');
+  const [baseUrl, setBaseUrl] = useState('https://smart-ordering.iqpos.in');
   const [savingSettings, setSavingSettings] = useState(false);
   const [copiedSignup, setCopiedSignup] = useState(false);
 
@@ -36,7 +36,7 @@ export default function CustomersPage({ businessId, onNavigate }) {
   const [loading, setLoading] = useState(true);
   const limit = 20;
 
-  const signupUrl = `${(baseUrl || 'https://iq-smart-order.vercel.app').replace(/\/+$/, '')}/?signup${
+  const signupUrl = `${(baseUrl || 'https://smart-ordering.iqpos.in').replace(/\/+$/, '')}/?signup${
     businessId ? `&business_id=${encodeURIComponent(businessId)}` : ''
   }`;
 
@@ -46,7 +46,7 @@ export default function CustomersPage({ businessId, onNavigate }) {
       const s = res.settings || {};
       setRequirePassword(s.register_with_password === 'true' || s.register_with_password === '1');
       setEnableDelivery(s.enable_delivery_module === 'true' || s.enable_delivery_module === '1');
-      setBaseUrl(s.smart_ordering_base_url || 'https://iq-smart-order.vercel.app');
+      setBaseUrl(s.smart_ordering_base_url || 'https://smart-ordering.iqpos.in');
     } catch {
       // ignore
     }
@@ -55,7 +55,7 @@ export default function CustomersPage({ businessId, onNavigate }) {
   const persistSettings = async (nextPass, nextDelivery, nextBaseUrl) => {
     setSavingSettings(true);
     try {
-      const cleanBase = (nextBaseUrl || '').trim() || 'https://iq-smart-order.vercel.app';
+      const cleanBase = (nextBaseUrl || '').trim() || 'https://smart-ordering.iqpos.in';
       await Promise.all([
         AdminApi.post('/api/settings', {
           setting_key: 'register_with_password',
@@ -251,7 +251,7 @@ export default function CustomersPage({ businessId, onNavigate }) {
                 </button>
               </div>
               <p className="adm-hint">
-                The customer Web App URL encoded into Table QR codes (e.g., https://iq-smart-order.vercel.app).
+                The customer Web App URL encoded into Table QR codes (e.g., https://smart-ordering.iqpos.in).
               </p>
             </div>
 
