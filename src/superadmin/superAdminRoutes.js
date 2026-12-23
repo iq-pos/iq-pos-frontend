@@ -12,7 +12,7 @@ export function isSuperAdminPath(pathname = '') {
 
 /**
  * Resolves the active Super Admin route key from window.location.pathname:
- * 'login' | 'register' | 'dashboard' | 'email-settings'
+ * 'login' | 'register' | 'dashboard' | 'email-settings' | 'terminal-management'
  */
 export function resolveSuperAdminRouteKey(pathname = '', isAuthenticated = false) {
   const clean = String(pathname || '')
@@ -29,6 +29,9 @@ export function resolveSuperAdminRouteKey(pathname = '', isAuthenticated = false
   if (sub === 'email-settings' || sub === 'email-settings.html' || sub === 'business-settings') {
     return 'email-settings';
   }
+  if (sub === 'terminal-management' || sub === 'terminals') {
+    return 'terminal-management';
+  }
   if (sub === 'dashboard' || sub === 'dashboard.html') return 'dashboard';
 
   return isAuthenticated ? 'dashboard' : 'login';
@@ -40,9 +43,11 @@ export function buildSuperAdminUrl(routeKey, hash = '') {
       ? 'dashboard'
       : routeKey === 'email-settings'
         ? 'email-settings'
-        : routeKey === 'register'
-          ? 'register'
-          : 'login';
+        : routeKey === 'terminal-management'
+          ? 'terminal-management'
+          : routeKey === 'register'
+            ? 'register'
+            : 'login';
 
   const base = `${SUPER_ADMIN_BASE_PATH}/${slug}`;
   if (!hash) return base;
@@ -54,4 +59,5 @@ export const SUPER_ADMIN_PAGE_TITLES = {
   register: 'Super Admin Registration — IQ POS',
   dashboard: 'Platform Business Directory — IQ POS Super Admin',
   'email-settings': 'Business Email Settings — IQ POS Super Admin',
+  'terminal-management': 'Terminal Management — IQ POS Super Admin',
 };

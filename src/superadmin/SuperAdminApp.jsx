@@ -4,6 +4,7 @@ import {
   FaBars,
   FaChevronDown,
   FaCircleCheck,
+  FaDesktop,
   FaEnvelopeCircleCheck,
   FaShieldHalved,
   FaSliders,
@@ -24,6 +25,7 @@ import SuperAdminLogin from './SuperAdminLogin';
 import SuperAdminRegister from './SuperAdminRegister';
 import SuperAdminDashboardPage from './SuperAdminDashboardPage';
 import SuperAdminEmailSettingsPage from './SuperAdminEmailSettingsPage';
+import SuperAdminTerminalManagementPage from './SuperAdminTerminalManagementPage';
 
 export default function SuperAdminApp() {
   const [admin, setAdmin] = useState(() => {
@@ -242,6 +244,17 @@ export default function SuperAdminApp() {
                     <FaEnvelopeCircleCheck />
                     <span>Business Email Settings</span>
                   </a>
+                  <a
+                    href={buildSuperAdminUrl('terminal-management')}
+                    className={`sa-nav-sublink ${effectiveRoute === 'terminal-management' ? 'active' : ''}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateSuperAdmin('terminal-management');
+                    }}
+                  >
+                    <FaDesktop />
+                    <span>Terminal Management</span>
+                  </a>
                 </div>
               ) : null}
             </div>
@@ -284,6 +297,11 @@ export default function SuperAdminApp() {
           <main className="sa-main-content">
             {effectiveRoute === 'email-settings' ? (
               <SuperAdminEmailSettingsPage onNavigate={navigateSuperAdmin} />
+            ) : effectiveRoute === 'terminal-management' ? (
+              <SuperAdminTerminalManagementPage
+                showToast={showToast}
+                confirmAction={confirmAction}
+              />
             ) : (
               <SuperAdminDashboardPage
                 showToast={showToast}
