@@ -31,6 +31,7 @@ import {
   FaShieldHalved,
   FaStore,
   FaUtensils,
+  FaWifi,
 } from 'react-icons/fa6';
 import { SuperAdminApi } from './superAdminApi';
 
@@ -167,9 +168,26 @@ const MODULE_ITEMS = [
     },
     locked: false,
   },
+  {
+    key: 'module_online_mode',
+    title: 'Online Mode',
+    desc: 'Controls visibility of App Header Refresh, Terminal/User Selection Online Mode pill, and Offline Mode Settings.',
+    icon: FaWifi,
+    iconStyle: {
+      background: 'rgba(16, 185, 129, 0.15)',
+      color: '#10b981',
+      borderColor: 'rgba(16, 185, 129, 0.3)',
+    },
+    locked: false,
+  },
 ];
 
 function extractModules(obj) {
+  const rawOnline = obj?.module_online_mode;
+  const onlineMode =
+    rawOnline === undefined || rawOnline === null
+      ? true
+      : (rawOnline === true || rawOnline === 1 || rawOnline === '1' || rawOnline === 'true');
   return {
     module_dine_in: Boolean(obj?.module_dine_in),
     module_quick_sale: true,
@@ -182,6 +200,7 @@ function extractModules(obj) {
     module_sales_commission: Boolean(obj?.module_sales_commission),
     module_product_tax: Boolean(obj?.module_product_tax),
     module_location_map: Boolean(obj?.module_location_map),
+    module_online_mode: onlineMode,
   };
 }
 
