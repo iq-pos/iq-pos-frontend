@@ -1072,6 +1072,7 @@ function ProductReportView({ res, bizName, rangeLabel }) {
                 <thead>
                   <tr>
                     <th>Product Name</th>
+                    <th className="text-right">Unit Price</th>
                     <th className="text-center">Qty Sold</th>
                     <th className="text-center">Refund Qty</th>
                     <th className="text-center">Net Qty</th>
@@ -1079,23 +1080,44 @@ function ProductReportView({ res, bizName, rangeLabel }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {(cat.products || []).map((p, i) => (
-                    <tr key={i}>
-                      <td>
-                        <strong>{p.product_name}</strong>
-                      </td>
-                      <td className="text-center">{formatInt(p.qty_sold)}</td>
-                      <td className={`text-center ${p.refund_qty > 0 ? 'rep-amount-red' : ''}`}>
-                        {formatInt(p.refund_qty)}
-                      </td>
-                      <td className="text-center">
-                        <strong>{formatInt(p.net_qty)}</strong>
-                      </td>
-                      <td className="text-right">
-                        <strong>{formatMoneyIN(p.net_amount)}</strong>
-                      </td>
-                    </tr>
-                  ))}
+                  {(cat.products || []).map((p, i) => {
+                    const varOpts = Array.isArray(p.variation_options) ? p.variation_options : [];
+                    const displayTitle = p.parent_product_name || p.product_name;
+                    const unitPrice = parseFloat(p.unit_price) || (p.net_qty > 0 ? (parseFloat(p.net_amount) || 0) / p.net_qty : 0);
+                    return (
+                      <tr key={i}>
+                        <td>
+                          <strong>{displayTitle}</strong>
+                          {(varOpts.length > 0 || p.variation_label) && (
+                            <div style={{ fontSize: 12, color: '#64748b', marginTop: 2, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              {varOpts.length > 0
+                                ? varOpts.map((v, vi) => (
+                                    <span key={vi} style={{ background: '#f1f5f9', padding: '1px 6px', borderRadius: 4 }}>
+                                      {v.attribute_name ? `${v.attribute_name}: ${v.option_name}` : v.option_name}
+                                    </span>
+                                  ))
+                                : (
+                                  <span style={{ background: '#f1f5f9', padding: '1px 6px', borderRadius: 4 }}>
+                                    {p.variation_label}
+                                  </span>
+                                )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="text-right">{formatMoneyIN(unitPrice)}</td>
+                        <td className="text-center">{formatInt(p.qty_sold)}</td>
+                        <td className={`text-center ${p.refund_qty > 0 ? 'rep-amount-red' : ''}`}>
+                          {formatInt(p.refund_qty)}
+                        </td>
+                        <td className="text-center">
+                          <strong>{formatInt(p.net_qty)}</strong>
+                        </td>
+                        <td className="text-right">
+                          <strong>{formatMoneyIN(p.net_amount)}</strong>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1199,6 +1221,114 @@ function CategoryReportView({ res, bizName, rangeLabel }) {
           </div>
         )}
       </div>
+
+      {cats.map((cat, idx) => {
+        const prods = cat.products || [];
+        return (
+          <div key={idx} className="rep-card rep-breakdown-card" style={{ marginTop: 16 }}>
+            <div className="rep-section-header">
+              <div className="rep-section-title">
+                <span className="rep-section-title-icon">
+                  <FiFolder />
+                </span>
+                {cat.category_name}
+                <span className="rep-count-badge">{prods.length} items</span>
+              </div>
+              <div style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: 13 }}>
+                <span>
+                  Net Qty: <strong>{formatInt(cat.total_net_qty)}</strong>
+                </span>
+                <strong>{formatMoneyIN(cat.total_amount)}</strong>
+                <span className="rep-count-badge">{cat.percentage_share}% share</span>
+              </div>
+            </div>
+            <div className="rep-table-wrap">
+              <table className="rep-table">
+                <thead>
+                  <tr>
+                    <th>Product / Variation / Modifiers</th>
+                    <th className="text-center">Qty Sold</th>
+                    <th className="text-center">Refund Qty</th>
+                    <th className="text-center">Net Qty</th>
+                    <th className="text-right">Base</th>
+                    <th className="text-right">Modifiers</th>
+                    <th className="text-right">Combined Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {prods.map((p, i) => {
+                    const varOpts = Array.isArray(p.variation_options) ? p.variation_options : [];
+                    const mods = Array.isArray(p.modifiers) ? p.modifiers : [];
+                    const displayTitle = p.parent_product_name || p.product_name;
+                    const modsAmt = p.modifiers_net_amount != null
+                      ? (parseFloat(p.modifiers_net_amount) || 0)
+                      : mods.reduce((s, m) => s + (parseFloat(m.net_amount ?? m.amount) || 0), 0);
+                    const netAmt = parseFloat(p.net_amount) || 0;
+                    const baseAmt = p.base_net_amount != null
+                      ? (parseFloat(p.base_net_amount) || 0)
+                      : Math.max(0, netAmt - modsAmt);
+                    const combined = mods.length > 0 ? (netAmt > 0 ? netAmt : baseAmt + modsAmt) : netAmt;
+                    return (
+                      <React.Fragment key={i}>
+                        <tr>
+                          <td>
+                            <strong>{displayTitle}</strong>
+                            {(varOpts.length > 0 || p.variation_label) && (
+                              <div style={{ fontSize: 12, color: '#64748b', marginTop: 2, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                {varOpts.length > 0
+                                  ? varOpts.map((v, vi) => (
+                                      <span key={vi} style={{ background: '#f1f5f9', padding: '1px 6px', borderRadius: 4 }}>
+                                        {v.attribute_name ? `${v.attribute_name}: ${v.option_name}` : v.option_name}
+                                      </span>
+                                    ))
+                                  : (
+                                    <span style={{ background: '#f1f5f9', padding: '1px 6px', borderRadius: 4 }}>
+                                      {p.variation_label}
+                                    </span>
+                                  )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="text-center">{formatInt(p.qty_sold)}</td>
+                          <td className={`text-center ${p.refund_qty > 0 ? 'rep-amount-red' : ''}`}>
+                            {formatInt(p.refund_qty)}
+                          </td>
+                          <td className="text-center"><strong>{formatInt(p.net_qty)}</strong></td>
+                          <td className="text-right">{formatMoneyIN(baseAmt)}</td>
+                          <td className="text-right">{formatMoneyIN(modsAmt)}</td>
+                          <td className="text-right"><strong>{formatMoneyIN(combined)}</strong></td>
+                        </tr>
+                        {mods.map((m, mi) => (
+                          <tr key={`${i}-m-${mi}`} style={{ background: '#f8fafc', fontSize: 12.5 }}>
+                            <td style={{ paddingLeft: 28, color: '#475569' }}>
+                              &gt; {m.modifier_name}
+                            </td>
+                            <td className="text-center" style={{ color: '#475569' }}>{formatInt(m.qty_sold ?? m.net_qty)}</td>
+                            <td className="text-center" style={{ color: '#94a3b8' }}>0</td>
+                            <td className="text-center" style={{ color: '#475569' }}>{formatInt(m.net_qty ?? m.qty_sold)}</td>
+                            <td className="text-right" style={{ color: '#94a3b8' }}>—</td>
+                            <td className="text-right" style={{ color: '#475569' }}>{formatMoneyIN(m.net_amount ?? m.amount)}</td>
+                            <td className="text-right" style={{ color: '#94a3b8' }}>—</td>
+                          </tr>
+                        ))}
+                      </React.Fragment>
+                    );
+                  })}
+                  <tr className="rep-total-row">
+                    <td>{cat.category_name} Subtotal</td>
+                    <td className="text-center">{formatInt(cat.total_qty)}</td>
+                    <td className="text-center">{formatInt(cat.total_refund_qty)}</td>
+                    <td className="text-center">{formatInt(cat.total_net_qty)}</td>
+                    <td className="text-right">{formatMoneyIN(cat.total_base_amount ?? cat.total_amount)}</td>
+                    <td className="text-right">{formatMoneyIN(cat.total_modifiers_amount ?? 0)}</td>
+                    <td className="text-right rep-amount-green">{formatMoneyIN(cat.total_amount)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })}
     </>
   );
 }

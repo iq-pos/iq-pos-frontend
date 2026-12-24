@@ -257,15 +257,25 @@ function renderProductsPdfSections(doc, reportData) {
       `${cat.category_name} (Net Sales: ${fmtMoneyPdf(cat.total_amount)} | Share: ${cat.percentage_share}%)`,
       nextTableY(doc)
     );
-    const body = (cat.products || []).map((p) => [
-      p.product_name,
-      fmtIntPdf(p.qty_sold),
-      fmtIntPdf(p.refund_qty),
-      fmtIntPdf(p.net_qty),
-      fmtMoneyPdf(p.net_amount),
-    ]);
+    const body = (cat.products || []).map((p) => {
+      const varOpts = Array.isArray(p.variation_options) ? p.variation_options : [];
+      const title = p.parent_product_name || p.product_name;
+      const varText = varOpts.length > 0
+        ? varOpts.map((v) => (v.attribute_name ? `${v.attribute_name}: ${v.option_name}` : v.option_name)).join(', ')
+        : (p.variation_label || '');
+      const unitPrice = parseFloat(p.unit_price) || (p.net_qty > 0 ? (parseFloat(p.net_amount) || 0) / p.net_qty : 0);
+      return [
+        varText ? `${title}\n${varText}` : title,
+        fmtMoneyPdf(unitPrice),
+        fmtIntPdf(p.qty_sold),
+        fmtIntPdf(p.refund_qty),
+        fmtIntPdf(p.net_qty),
+        fmtMoneyPdf(p.net_amount),
+      ];
+    });
     body.push([
       `${cat.category_name} Subtotal`,
+      '',
       fmtIntPdf(cat.total_qty),
       fmtIntPdf(cat.total_refund_qty),
       fmtIntPdf(cat.total_net_qty),
@@ -275,7 +285,7 @@ function renderProductsPdfSections(doc, reportData) {
       startY: y,
       margin: { left: 40, right: 40 },
       headStyles: { fillColor: [15, 118, 110] },
-      head: [['Product Name', 'Qty Sold', 'Refund Qty', 'Net Qty', 'Net Sales']],
+      head: [['Product Name', 'Unit Price', 'Qty Sold', 'Refund Qty', 'Net Qty', 'Net Sales']],
       body,
     });
   }
@@ -311,6 +321,68 @@ function renderCategoryPdfSections(doc, reportData) {
     head: [['Category', 'Products', 'Sold Qty', 'Refund Qty', 'Net Qty', 'Net Sales', '% Share']],
     body: body.length ? body : [['No category sales recorded', '0', '0', '0', '0', fmtMoneyPdf(0), '0%']],
   });
+
+  for (const cat of cats) {
+    const y = addSectionTitle(
+      doc,
+      `${cat.category_name} — Products, Variations & Modifiers (Total: ${fmtMoneyPdf(cat.total_amount)})`,
+      nextTableY(doc)
+    );
+    const rows = [];
+    for (const p of (cat.products || [])) {
+      const varOpts = Array.isArray(p.variation_options) ? p.variation_options : [];
+      const mods = Array.isArray(p.modifiers) ? p.modifiers : [];
+      const title = p.parent_product_name || p.product_name;
+      const varText = varOpts.length > 0
+        ? varOpts.map((v) => (v.attribute_name ? `${v.attribute_name}: ${v.option_name}` : v.option_name)).join(', ')
+        : (p.variation_label || '');
+      const modsAmt = p.modifiers_net_amount != null
+        ? (parseFloat(p.modifiers_net_amount) || 0)
+        : mods.reduce((s, m) => s + (parseFloat(m.net_amount ?? m.amount) || 0), 0);
+      const netAmt = parseFloat(p.net_amount) || 0;
+      const baseAmt = p.base_net_amount != null
+        ? (parseFloat(p.base_net_amount) || 0)
+        : Math.max(0, netAmt - modsAmt);
+      const combined = mods.length > 0 ? (netAmt > 0 ? netAmt : baseAmt + modsAmt) : netAmt;
+      rows.push([
+        varText ? `${title}\n${varText}` : title,
+        fmtIntPdf(p.qty_sold),
+        fmtIntPdf(p.refund_qty),
+        fmtIntPdf(p.net_qty),
+        fmtMoneyPdf(baseAmt),
+        fmtMoneyPdf(modsAmt),
+        fmtMoneyPdf(combined),
+      ]);
+      for (const m of mods) {
+        rows.push([
+          `  > ${m.modifier_name}`,
+          fmtIntPdf(m.qty_sold ?? m.net_qty),
+          '0',
+          fmtIntPdf(m.net_qty ?? m.qty_sold),
+          '-',
+          fmtMoneyPdf(m.net_amount ?? m.amount),
+          '-',
+        ]);
+      }
+    }
+    rows.push([
+      `${cat.category_name} Subtotal`,
+      fmtIntPdf(cat.total_qty),
+      fmtIntPdf(cat.total_refund_qty),
+      fmtIntPdf(cat.total_net_qty),
+      fmtMoneyPdf(cat.total_base_amount ?? cat.total_amount),
+      fmtMoneyPdf(cat.total_modifiers_amount ?? 0),
+      fmtMoneyPdf(cat.total_amount),
+    ]);
+    doc.autoTable({
+      startY: y,
+      margin: { left: 40, right: 40 },
+      headStyles: { fillColor: [15, 118, 110] },
+      styles: { fontSize: 8.5 },
+      head: [['Product / Variation / Modifiers', 'Qty Sold', 'Refund Qty', 'Net Qty', 'Base', 'Modifiers', 'Combined Total']],
+      body: rows,
+    });
+  }
 }
 
 function renderHourlyPdfSections(doc, reportData) {
