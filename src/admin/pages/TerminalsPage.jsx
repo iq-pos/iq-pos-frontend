@@ -294,6 +294,7 @@ export default function TerminalsPage() {
                   <th>Code</th>
                   <th>Type</th>
                   <th>Status</th>
+                  <th>Approval Status</th>
                   <th>Created</th>
                   <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
@@ -331,6 +332,23 @@ export default function TerminalsPage() {
                         <span className="adm-status-dot" />
                         {t.status}
                       </span>
+                    </td>
+                    <td>
+                      {(() => {
+                        const approval = t.approval_status || 'Approved';
+                        const cls =
+                          approval === 'Approved'
+                            ? 'adm-badge-green'
+                            : approval === 'Rejected'
+                              ? 'adm-badge-red'
+                              : 'adm-badge-amber';
+                        return (
+                          <span className={`adm-badge ${cls}`}>
+                            <span className="adm-status-dot" />
+                            {approval}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: '#34435e', fontSize: 13 }}>
