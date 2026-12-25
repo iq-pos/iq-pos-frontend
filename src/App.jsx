@@ -100,7 +100,7 @@ function readScopedJson(storage, key, fallback = null) {
 function parseSyncSettingsToState(parsed) {
   const taxPct = parsed?.tax_percentage != null && Number.isFinite(parseFloat(parsed.tax_percentage))
     ? parseFloat(parsed.tax_percentage)
-    : 5.0;
+    : 0.0;
   const ro = {
     enabled: parsed?.round_off_enabled === true || parsed?.round_off_enabled === 'true' || parsed?.round_off_enabled === 1,
     type: parsed?.round_off_type || 'Round Up',
@@ -450,8 +450,8 @@ function SmartOrderingApp() {
   const guestLoginEnabled = isDelivery
     ? false
     : (displayAssets?.config?.guest_login_enabled !== undefined
-        ? Boolean(displayAssets.config.guest_login_enabled)
-        : (settings.guest_login_enabled !== false));
+      ? Boolean(displayAssets.config.guest_login_enabled)
+      : (settings.guest_login_enabled !== false));
   const guestLoginEnabledRef = useRef(guestLoginEnabled);
   guestLoginEnabledRef.current = guestLoginEnabled;
 
@@ -832,7 +832,9 @@ function SmartOrderingApp() {
         const targetSuffix = getScopedStorageSuffix(businessId || syncData.business_id, effectiveLoc);
         const taxPct = Number.isFinite(parseFloat(syncData.tax_percentage))
           ? parseFloat(syncData.tax_percentage)
-          : (parseFloat(syncData.settings?.tax_percentage) || 5.0);
+          : (Number.isFinite(parseFloat(syncData.settings?.tax_percentage))
+            ? parseFloat(syncData.settings.tax_percentage)
+            : 0.0);
 
         const roEnabled = syncData.round_off_enabled !== undefined
           ? (syncData.round_off_enabled === true || syncData.round_off_enabled === 'true' || syncData.round_off_enabled === 1)
@@ -959,7 +961,8 @@ function SmartOrderingApp() {
 
         const taxData = await fetchTaxSettings(businessId, locationId);
         if (taxData && taxData.success && taxData.tax_percentage !== undefined) {
-          setSettings((prev) => ({ ...prev, tax_percentage: parseFloat(taxData.tax_percentage) || 5.0 }));
+          const parsedFetchedTax = parseFloat(taxData.tax_percentage);
+          setSettings((prev) => ({ ...prev, tax_percentage: Number.isFinite(parsedFetchedTax) ? parsedFetchedTax : 0.0 }));
         }
       } catch (err) {
         console.warn('Settings load error:', err);
@@ -1206,92 +1209,199 @@ function SmartOrderingApp() {
     }
   }, [tableId, isTakeaway, isDelivery, isStaticQr, businessId, locationId, qrToken, validateDynamicQrSession]);
 
-useEffect(() => {
-  checkActiveOrder();
-}, [checkActiveOrder]);
-
-// Passive 30 s fallback poll — primary updates arrive via Socket.IO (skipped for Food Delivery & Takeaway)
-useEffect(() => {
-  if (isDelivery || isTakeaway || !tableId) return;
-  const interval = setInterval(() => {
+  useEffect(() => {
     checkActiveOrder();
-  }, 30000);
-  return () => clearInterval(interval);
-}, [isDelivery, isTakeaway, tableId, checkActiveOrder]);
+  }, [checkActiveOrder]);
 
-// Real-time Socket.IO — NEVER active for Food Delivery (rest/polling only) or when disabled
-useEffect(() => {
-  if (isDelivery || isTakeaway || !tableId || !settings.enable_delivery_module) {
-    // Module is OFF: disconnect any leftover socket and skip.
-    disconnectTableSocket();
-    return;
-  }
+  // Passive 30 s fallback poll — primary updates arrive via Socket.IO (skipped for Food Delivery & Takeaway)
+  useEffect(() => {
+    if (isDelivery || isTakeaway || !tableId) return;
+    const interval = setInterval(() => {
+      checkActiveOrder();
+    }, 30000);
+    return () => clearInterval(interval);
+  }, [isDelivery, isTakeaway, tableId, checkActiveOrder]);
 
-  // Register snapshot sync on every reconnect (catches missed events).
-  onTableSocketReconnect(checkActiveOrder);
+  // Real-time Socket.IO — NEVER active for Food Delivery (rest/polling only) or when disabled
+  useEffect(() => {
+    if (isDelivery || isTakeaway || !tableId || !settings.enable_delivery_module) {
+      // Module is OFF: disconnect any leftover socket and skip.
+      disconnectTableSocket();
+      return;
+    }
 
-  // Listen for real-time table events (pre-validated for table & business_id in socket.js).
-  const handleOrderUpdated = (payload) => {
-    if (!isAuthorizedTableEvent(payload)) return;
-    checkActiveOrder();
-  };
-  const handleOrderCompleted = (payload) => {
-    if (!isAuthorizedTableEvent(payload)) return;
-    checkActiveOrder();
-  };
-  const handleTableUpdated = (updatedTable) => {
-    if (!isAuthorizedTableEvent(updatedTable)) return;
-    const updatedTableId = updatedTable.id ?? updatedTable.table_id;
-    if (updatedTableId != null && String(updatedTableId) === String(tableId)) {
-      setTableInfo((prev) => ({ ...prev, ...updatedTable }));
-      if (updatedTable.status === 'Reserved') {
-        setViewMode((current) => (isStaticQr && activeOrder ? current : 'table_reserved'));
-      } else if (updatedTable.status === 'Completed' && isStaticQr) {
-        setActiveOrder(null);
-        setViewMode((current) => (current === 'takeaway_success' ? current : 'table_paid'));
-      } else if (updatedTable.status === 'Available') {
-        setViewMode((current) => (current === 'table_reserved' || current === 'table_paid' ? 'landing' : current));
+    // Register snapshot sync on every reconnect (catches missed events).
+    onTableSocketReconnect(checkActiveOrder);
+
+    // Listen for real-time table events (pre-validated for table & business_id in socket.js).
+    const handleOrderUpdated = (payload) => {
+      if (!isAuthorizedTableEvent(payload)) return;
+      checkActiveOrder();
+    };
+    const handleOrderCompleted = (payload) => {
+      if (!isAuthorizedTableEvent(payload)) return;
+      checkActiveOrder();
+    };
+    const handleTableUpdated = (updatedTable) => {
+      if (!isAuthorizedTableEvent(updatedTable)) return;
+      const updatedTableId = updatedTable.id ?? updatedTable.table_id;
+      if (updatedTableId != null && String(updatedTableId) === String(tableId)) {
+        setTableInfo((prev) => ({ ...prev, ...updatedTable }));
+        if (updatedTable.status === 'Reserved') {
+          setViewMode((current) => (isStaticQr && activeOrder ? current : 'table_reserved'));
+        } else if (updatedTable.status === 'Completed' && isStaticQr) {
+          setActiveOrder(null);
+          setViewMode((current) => (current === 'takeaway_success' ? current : 'table_paid'));
+        } else if (updatedTable.status === 'Available') {
+          setViewMode((current) => (current === 'table_reserved' || current === 'table_paid' ? 'landing' : current));
+        }
+      }
+    };
+    const handleKitchenReady = (data) => {
+      if (!isAuthorizedTableEvent(data)) return;
+      checkActiveOrder();
+      console.log('Kitchen ready event:', data);
+    };
+
+    onTableEvent('table_order.updated', handleOrderUpdated);
+    onTableEvent('table_order.completed', handleOrderCompleted);
+    onTableEvent('table.updated', handleTableUpdated);
+    onTableEvent('kitchen_ticket_ready', handleKitchenReady);
+
+    connectTableSocket(tableId, businessId, locationId);
+
+    // Snapshot sync when tab/phone screen returns to foreground.
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkActiveOrder();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      offTableSocketReconnect(checkActiveOrder);
+      offTableEvent('table_order.updated', handleOrderUpdated);
+      offTableEvent('table_order.completed', handleOrderCompleted);
+      offTableEvent('table.updated', handleTableUpdated);
+      offTableEvent('kitchen_ticket_ready', handleKitchenReady);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      disconnectTableSocket();
+    };
+  }, [isDelivery, isTakeaway, isStaticQr, activeOrder, tableId, settings.enable_delivery_module, checkActiveOrder, businessId, locationId]);
+
+  // Payment Methods (always synced exclusively from Admin Panel Smart Ordering config)
+  const loadPaymentMethods = useCallback(async () => {
+    try {
+      const pmData = await fetchPaymentMethods(businessId, locationId);
+      if (pmData.success && Array.isArray(pmData.payment_methods)) {
+        const methods = pmData.payment_methods;
+        setPaymentMethods(methods);
+        setSelectedPaymentMethod((prev) => {
+          if (methods.length === 0) return usesTakeawayPayment ? 'Card' : '';
+          const cardMethod = methods.find(
+            (m) => (m.code && m.code.toLowerCase() === 'card') || m.name.toLowerCase().includes('card')
+          );
+          if (usesTakeawayPayment && cardMethod) return cardMethod.name;
+          const stillValid = methods.some((m) => m.name === prev);
+          return stillValid ? prev : (cardMethod ? cardMethod.name : methods[0].name);
+        });
+      } else {
+        setPaymentMethods([]);
+        setSelectedPaymentMethod(usesTakeawayPayment ? 'Card' : '');
+      }
+    } catch (err) {
+      console.warn('Payment methods load error:', err);
+    }
+  }, [usesTakeawayPayment, businessId, locationId]);
+
+  // Categories & Payment Methods
+  useEffect(() => {
+    async function loadCatalogs() {
+      try {
+        const catData = await fetchCategories(businessId, locationId);
+        if (catData.success && Array.isArray(catData.categories)) {
+          setCategories(catData.categories);
+        } else {
+          setCategories([]);
+        }
+      } catch (err) {
+        console.warn('Catalog load error:', err);
       }
     }
-  };
-  const handleKitchenReady = (data) => {
-    if (!isAuthorizedTableEvent(data)) return;
-    checkActiveOrder();
-    console.log('Kitchen ready event:', data);
-  };
+    loadCatalogs();
+    loadPaymentMethods();
+  }, [businessId, locationId, loadPaymentMethods]);
 
-  onTableEvent('table_order.updated', handleOrderUpdated);
-  onTableEvent('table_order.completed', handleOrderCompleted);
-  onTableEvent('table.updated', handleTableUpdated);
-  onTableEvent('kitchen_ticket_ready', handleKitchenReady);
+  // ── Load Tax, Rounding & Payment Methods via New Dedicated Cart Config API when Navigating to Cart ──
+  const [isLoadingCartConfig, setIsLoadingCartConfig] = useState(false);
+  const [cartConfigError, setCartConfigError] = useState(null);
 
-  connectTableSocket(tableId, businessId, locationId);
+  const loadCartConfig = useCallback(async () => {
+    setIsLoadingCartConfig(true);
+    setCartConfigError(null);
 
-  // Snapshot sync when tab/phone screen returns to foreground.
-  const handleVisibilityChange = () => {
-    if (document.visibilityState === 'visible') {
-      checkActiveOrder();
-    }
-  };
-  document.addEventListener('visibilitychange', handleVisibilityChange);
+    try {
+      const configData = await fetchCartConfig(businessId, locationId);
 
-  return () => {
-    offTableSocketReconnect(checkActiveOrder);
-    offTableEvent('table_order.updated', handleOrderUpdated);
-    offTableEvent('table_order.completed', handleOrderCompleted);
-    offTableEvent('table.updated', handleTableUpdated);
-    offTableEvent('kitchen_ticket_ready', handleKitchenReady);
-    document.removeEventListener('visibilitychange', handleVisibilityChange);
-    disconnectTableSocket();
-  };
-}, [isDelivery, isTakeaway, isStaticQr, activeOrder, tableId, settings.enable_delivery_module, checkActiveOrder, businessId, locationId]);
+      if (!configData) {
+        throw new Error('Cart Config API returned an empty response.');
+      }
 
-// Payment Methods (always synced exclusively from Admin Panel Smart Ordering config)
-const loadPaymentMethods = useCallback(async () => {
-  try {
-    const pmData = await fetchPaymentMethods(businessId, locationId);
-    if (pmData.success && Array.isArray(pmData.payment_methods)) {
-      const methods = pmData.payment_methods;
+      if (configData.success === false) {
+        const errorMsg = configData.message || configData.error || 'Failed to load checkout settings.';
+        throw new Error(errorMsg);
+      }
+
+      // 1. Tax configuration & active Tax Group
+      const parsedTax = Number.isFinite(parseFloat(configData.tax_percentage))
+        ? parseFloat(configData.tax_percentage)
+        : 0.0;
+      const rawGroups = Array.isArray(configData.tax_groups) ? configData.tax_groups : [];
+      const rawActiveGroupId = configData.active_tax_group_id ?? null;
+      const parsedActiveGroupId = rawActiveGroupId ? Number(rawActiveGroupId) : null;
+      const resolvedActiveGroup = configData.active_tax_group
+        || (parsedActiveGroupId ? rawGroups.find((g) => Number(g.id) === parsedActiveGroupId) || null : null);
+
+      // 2. Rounding configuration
+      const roEnabled = configData.round_off_enabled !== undefined
+        ? (configData.round_off_enabled === true || configData.round_off_enabled === 'true' || configData.round_off_enabled === 1)
+        : Boolean(configData.round_off?.enabled);
+
+      const roType = configData.round_off_type || configData.round_off?.type || 'Round Up';
+      const roVal = parseFloat(configData.round_off_value || configData.round_off?.value) || 0.05;
+
+      // 3. Available payment methods (Filtered for Smart Ordering by the API)
+      const methods = Array.isArray(configData.payment_methods) ? configData.payment_methods : [];
+
+      // Update state
+      const prodTaxAllowedCfg =
+        configData.product_based_tax_allowed === true ||
+        configData.product_based_tax_allowed === 1 ||
+        configData.product_based_tax_allowed === '1' ||
+        configData.product_based_tax_allowed === 'true';
+      const prodTaxEnabledCfg =
+        prodTaxAllowedCfg &&
+        (configData.product_based_tax_enabled === true ||
+          configData.product_based_tax_enabled === 1 ||
+          configData.product_based_tax_enabled === '1' ||
+          configData.product_based_tax_enabled === 'true');
+      const rawCfgTaxes = Array.isArray(configData.taxes) ? configData.taxes : [];
+
+      setActiveTaxGroup(resolvedActiveGroup);
+      setProductBasedTaxEnabled(prodTaxEnabledCfg);
+      setAvailableTaxes(rawCfgTaxes);
+      setAvailableTaxGroups(rawGroups);
+      setSettings((prev) => ({
+        ...prev,
+        tax_percentage: parsedTax,
+      }));
+
+      setRoundOff({
+        enabled: roEnabled,
+        type: roType,
+        value: roVal,
+      });
+
       setPaymentMethods(methods);
       setSelectedPaymentMethod((prev) => {
         if (methods.length === 0) return usesTakeawayPayment ? 'Card' : '';
@@ -1302,620 +1412,567 @@ const loadPaymentMethods = useCallback(async () => {
         const stillValid = methods.some((m) => m.name === prev);
         return stillValid ? prev : (cardMethod ? cardMethod.name : methods[0].name);
       });
-    } else {
-      setPaymentMethods([]);
-      setSelectedPaymentMethod(usesTakeawayPayment ? 'Card' : '');
-    }
-  } catch (err) {
-    console.warn('Payment methods load error:', err);
-  }
-}, [usesTakeawayPayment, businessId, locationId]);
 
-// Categories & Payment Methods
-useEffect(() => {
-  async function loadCatalogs() {
+      // Store in location-scoped localStorage for offline caching
+      const effectiveLoc = locationId || (configData.location_id ? String(configData.location_id) : null);
+      const targetSuffix = getScopedStorageSuffix(businessId || configData.business_id, effectiveLoc);
+      const cartBundle = {
+        tax_percentage: parsedTax,
+        active_tax_group_id: resolvedActiveGroup ? Number(resolvedActiveGroup.id) : parsedActiveGroupId,
+        active_tax_group: resolvedActiveGroup,
+        product_based_tax_allowed: prodTaxAllowedCfg,
+        product_based_tax_enabled: prodTaxEnabledCfg,
+        taxes: rawCfgTaxes,
+        tax_groups: rawGroups,
+        round_off_enabled: roEnabled,
+        round_off_type: roType,
+        round_off_value: roVal,
+        payment_methods: methods,
+        synced_at: new Date().toISOString(),
+      };
+      try {
+        localStorage.setItem(`smart_ordering_sync_settings_${targetSuffix}`, JSON.stringify(cartBundle));
+      } catch { }
+
+      setIsLoadingCartConfig(false);
+      setCartConfigError(null);
+      return cartBundle;
+    } catch (err) {
+      console.error('Error loading cart configuration via Cart Config API:', err);
+      const message = err.message || 'An unexpected error occurred while loading checkout settings.';
+      setCartConfigError({
+        api: 'Cart Config API (/api/smart-order/cart-config)',
+        message: message,
+      });
+      setIsLoadingCartConfig(false);
+      return null;
+    }
+  }, [usesTakeawayPayment, businessId, locationId]);
+
+  // Load Tax, Rounding & Payment Methods via Cart Config API whenever navigating to Cart
+  useEffect(() => {
+    if (viewMode === 'cart') {
+      loadCartConfig();
+    }
+  }, [viewMode, loadCartConfig]);
+
+  // Products Loader (20 per load)
+  const loadProducts = useCallback(async (pageNum = 1, categoryId = 'all', append = false) => {
     try {
-      const catData = await fetchCategories(businessId, locationId);
-      if (catData.success && Array.isArray(catData.categories)) {
-        setCategories(catData.categories);
+      if (pageNum === 1) {
+        setIsLoadingProducts(true);
+        setMenuError('');
       } else {
-        setCategories([]);
+        setIsLoadingMore(true);
+      }
+
+      const data = await fetchProducts({ page: pageNum, limit: 20, categoryId, businessId, locationId });
+
+      if (data && data.success && Array.isArray(data.products)) {
+        setMenuError('');
+        if (append) {
+          setProducts((prev) => {
+            const existingIds = new Set(prev.map((p) => p.id));
+            const newItems = data.products.filter((p) => !existingIds.has(p.id));
+            return [...prev, ...newItems];
+          });
+        } else {
+          setProducts(data.products);
+        }
+
+        const totalPages = data.pagination ? data.pagination.totalPages : 1;
+        setHasMore(pageNum < totalPages);
+      } else {
+        if (!append) {
+          setProducts([]);
+          setMenuError(data?.message || 'Network error connecting to restaurant server. Please check your connection and try again.');
+        }
+        setHasMore(false);
       }
     } catch (err) {
-      console.warn('Catalog load error:', err);
-    }
-  }
-  loadCatalogs();
-  loadPaymentMethods();
-}, [businessId, locationId, loadPaymentMethods]);
-
-// ── Load Tax, Rounding & Payment Methods via New Dedicated Cart Config API when Navigating to Cart ──
-const [isLoadingCartConfig, setIsLoadingCartConfig] = useState(false);
-const [cartConfigError, setCartConfigError] = useState(null);
-
-const loadCartConfig = useCallback(async () => {
-  setIsLoadingCartConfig(true);
-  setCartConfigError(null);
-
-  try {
-    const configData = await fetchCartConfig(businessId, locationId);
-
-    if (!configData) {
-      throw new Error('Cart Config API returned an empty response.');
-    }
-
-    if (configData.success === false) {
-      const errorMsg = configData.message || configData.error || 'Failed to load checkout settings.';
-      throw new Error(errorMsg);
-    }
-
-    // 1. Tax configuration & active Tax Group
-    const parsedTax = Number.isFinite(parseFloat(configData.tax_percentage))
-      ? parseFloat(configData.tax_percentage)
-      : 5.0;
-    const rawGroups = Array.isArray(configData.tax_groups) ? configData.tax_groups : [];
-    const rawActiveGroupId = configData.active_tax_group_id ?? null;
-    const parsedActiveGroupId = rawActiveGroupId ? Number(rawActiveGroupId) : null;
-    const resolvedActiveGroup = configData.active_tax_group
-      || (parsedActiveGroupId ? rawGroups.find((g) => Number(g.id) === parsedActiveGroupId) || null : null);
-
-    // 2. Rounding configuration
-    const roEnabled = configData.round_off_enabled !== undefined
-      ? (configData.round_off_enabled === true || configData.round_off_enabled === 'true' || configData.round_off_enabled === 1)
-      : Boolean(configData.round_off?.enabled);
-
-    const roType = configData.round_off_type || configData.round_off?.type || 'Round Up';
-    const roVal = parseFloat(configData.round_off_value || configData.round_off?.value) || 0.05;
-
-    // 3. Available payment methods (Filtered for Smart Ordering by the API)
-    const methods = Array.isArray(configData.payment_methods) ? configData.payment_methods : [];
-
-    // Update state
-    const prodTaxAllowedCfg =
-      configData.product_based_tax_allowed === true ||
-      configData.product_based_tax_allowed === 1 ||
-      configData.product_based_tax_allowed === '1' ||
-      configData.product_based_tax_allowed === 'true';
-    const prodTaxEnabledCfg =
-      prodTaxAllowedCfg &&
-      (configData.product_based_tax_enabled === true ||
-        configData.product_based_tax_enabled === 1 ||
-        configData.product_based_tax_enabled === '1' ||
-        configData.product_based_tax_enabled === 'true');
-    const rawCfgTaxes = Array.isArray(configData.taxes) ? configData.taxes : [];
-
-    setActiveTaxGroup(resolvedActiveGroup);
-    setProductBasedTaxEnabled(prodTaxEnabledCfg);
-    setAvailableTaxes(rawCfgTaxes);
-    setAvailableTaxGroups(rawGroups);
-    setSettings((prev) => ({
-      ...prev,
-      tax_percentage: parsedTax,
-    }));
-
-    setRoundOff({
-      enabled: roEnabled,
-      type: roType,
-      value: roVal,
-    });
-
-    setPaymentMethods(methods);
-    setSelectedPaymentMethod((prev) => {
-      if (methods.length === 0) return usesTakeawayPayment ? 'Card' : '';
-      const cardMethod = methods.find(
-        (m) => (m.code && m.code.toLowerCase() === 'card') || m.name.toLowerCase().includes('card')
-      );
-      if (usesTakeawayPayment && cardMethod) return cardMethod.name;
-      const stillValid = methods.some((m) => m.name === prev);
-      return stillValid ? prev : (cardMethod ? cardMethod.name : methods[0].name);
-    });
-
-    // Store in location-scoped localStorage for offline caching
-    const effectiveLoc = locationId || (configData.location_id ? String(configData.location_id) : null);
-    const targetSuffix = getScopedStorageSuffix(businessId || configData.business_id, effectiveLoc);
-    const cartBundle = {
-      tax_percentage: parsedTax,
-      active_tax_group_id: resolvedActiveGroup ? Number(resolvedActiveGroup.id) : parsedActiveGroupId,
-      active_tax_group: resolvedActiveGroup,
-      product_based_tax_allowed: prodTaxAllowedCfg,
-      product_based_tax_enabled: prodTaxEnabledCfg,
-      taxes: rawCfgTaxes,
-      tax_groups: rawGroups,
-      round_off_enabled: roEnabled,
-      round_off_type: roType,
-      round_off_value: roVal,
-      payment_methods: methods,
-      synced_at: new Date().toISOString(),
-    };
-    try {
-      localStorage.setItem(`smart_ordering_sync_settings_${targetSuffix}`, JSON.stringify(cartBundle));
-    } catch { }
-
-    setIsLoadingCartConfig(false);
-    setCartConfigError(null);
-    return cartBundle;
-  } catch (err) {
-    console.error('Error loading cart configuration via Cart Config API:', err);
-    const message = err.message || 'An unexpected error occurred while loading checkout settings.';
-    setCartConfigError({
-      api: 'Cart Config API (/api/smart-order/cart-config)',
-      message: message,
-    });
-    setIsLoadingCartConfig(false);
-    return null;
-  }
-}, [usesTakeawayPayment, businessId, locationId]);
-
-// Load Tax, Rounding & Payment Methods via Cart Config API whenever navigating to Cart
-useEffect(() => {
-  if (viewMode === 'cart') {
-    loadCartConfig();
-  }
-}, [viewMode, loadCartConfig]);
-
-// Products Loader (20 per load)
-const loadProducts = useCallback(async (pageNum = 1, categoryId = 'all', append = false) => {
-  try {
-    if (pageNum === 1) {
-      setIsLoadingProducts(true);
-      setMenuError('');
-    } else {
-      setIsLoadingMore(true);
-    }
-
-    const data = await fetchProducts({ page: pageNum, limit: 20, categoryId, businessId, locationId });
-
-    if (data && data.success && Array.isArray(data.products)) {
-      setMenuError('');
-      if (append) {
-        setProducts((prev) => {
-          const existingIds = new Set(prev.map((p) => p.id));
-          const newItems = data.products.filter((p) => !existingIds.has(p.id));
-          return [...prev, ...newItems];
-        });
-      } else {
-        setProducts(data.products);
-      }
-
-      const totalPages = data.pagination ? data.pagination.totalPages : 1;
-      setHasMore(pageNum < totalPages);
-    } else {
+      console.error('Products load error:', err);
       if (!append) {
         setProducts([]);
-        setMenuError(data?.message || 'Network error connecting to restaurant server. Please check your connection and try again.');
+        setMenuError('Network error connecting to restaurant server. Please check your connection and try again.');
       }
-      setHasMore(false);
-    }
-  } catch (err) {
-    console.error('Products load error:', err);
-    if (!append) {
-      setProducts([]);
-      setMenuError('Network error connecting to restaurant server. Please check your connection and try again.');
-    }
-  } finally {
-    setIsLoadingProducts(false);
-    setIsLoadingMore(false);
-  }
-}, [businessId, locationId]);
-
-const handleRetryMenu = useCallback(() => {
-  setMenuError('');
-  setIsLoadingProducts(true);
-  loadProducts(1, selectedCategory, false);
-  if (!categories || categories.length === 0) {
-    fetchCategories(businessId, locationId)
-      .then((catData) => {
-        if (catData?.success && Array.isArray(catData.categories)) {
-          setCategories(catData.categories);
-        }
-      })
-      .catch(() => { });
-  }
-}, [selectedCategory, businessId, locationId, loadProducts, categories]);
-
-useEffect(() => {
-  setPage(1);
-  setHasMore(true);
-  loadProducts(1, selectedCategory, false);
-}, [selectedCategory, businessId, locationId, loadProducts]);
-
-// Real-time Product Search Handler
-useEffect(() => {
-  if (!searchQuery.trim()) {
-    setSearchResults([]);
-    setIsSearching(false);
-    return;
-  }
-
-  const timer = setTimeout(async () => {
-    setIsSearching(true);
-    try {
-      const data = await searchProducts(searchQuery.trim(), businessId, locationId);
-      if (data.success && Array.isArray(data.products)) {
-        setSearchResults(data.products);
-      } else {
-        setSearchResults([]);
-      }
-    } catch (err) {
-      console.warn('Search products error:', err);
-      setSearchResults([]);
     } finally {
+      setIsLoadingProducts(false);
+      setIsLoadingMore(false);
+    }
+  }, [businessId, locationId]);
+
+  const handleRetryMenu = useCallback(() => {
+    setMenuError('');
+    setIsLoadingProducts(true);
+    loadProducts(1, selectedCategory, false);
+    if (!categories || categories.length === 0) {
+      fetchCategories(businessId, locationId)
+        .then((catData) => {
+          if (catData?.success && Array.isArray(catData.categories)) {
+            setCategories(catData.categories);
+          }
+        })
+        .catch(() => { });
+    }
+  }, [selectedCategory, businessId, locationId, loadProducts, categories]);
+
+  useEffect(() => {
+    setPage(1);
+    setHasMore(true);
+    loadProducts(1, selectedCategory, false);
+  }, [selectedCategory, businessId, locationId, loadProducts]);
+
+  // Real-time Product Search Handler
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      setSearchResults([]);
       setIsSearching(false);
+      return;
     }
-  }, 250);
 
-  return () => clearTimeout(timer);
-}, [searchQuery, businessId, locationId]);
-
-// Infinite Scroll Observer for 20 products
-useEffect(() => {
-  const observer = new IntersectionObserver(
-    (entries) => {
-      if (entries[0].isIntersecting && hasMore && !isLoadingProducts && !isLoadingMore && !searchQuery.trim()) {
-        setPage((prevPage) => {
-          const nextPage = prevPage + 1;
-          loadProducts(nextPage, selectedCategory, true);
-          return nextPage;
-        });
+    const timer = setTimeout(async () => {
+      setIsSearching(true);
+      try {
+        const data = await searchProducts(searchQuery.trim(), businessId, locationId);
+        if (data.success && Array.isArray(data.products)) {
+          setSearchResults(data.products);
+        } else {
+          setSearchResults([]);
+        }
+      } catch (err) {
+        console.warn('Search products error:', err);
+        setSearchResults([]);
+      } finally {
+        setIsSearching(false);
       }
-    },
-    { threshold: 0.1 }
-  );
+    }, 250);
 
-  const currentTarget = observerTarget.current;
-  if (currentTarget) observer.observe(currentTarget);
-  return () => {
-    if (currentTarget) observer.unobserve(currentTarget);
-  };
-}, [hasMore, isLoadingProducts, isLoadingMore, selectedCategory, searchQuery, loadProducts]);
+    return () => clearTimeout(timer);
+  }, [searchQuery, businessId, locationId]);
 
-// ── 7. Cart & Order Handlers ───────────────────────────
+  // Infinite Scroll Observer for 20 products
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && hasMore && !isLoadingProducts && !isLoadingMore && !searchQuery.trim()) {
+          setPage((prevPage) => {
+            const nextPage = prevPage + 1;
+            loadProducts(nextPage, selectedCategory, true);
+            return nextPage;
+          });
+        }
+      },
+      { threshold: 0.1 }
+    );
 
-const guardDeliveryCustomerAuth = () => {
-  if (isDelivery && !customer) {
-    setAuthError('Please log in or sign up to add products to your Food Delivery cart.');
-    setShowAuthModal(true);
-    return false;
-  }
-  return true;
-};
+    const currentTarget = observerTarget.current;
+    if (currentTarget) observer.observe(currentTarget);
+    return () => {
+      if (currentTarget) observer.unobserve(currentTarget);
+    };
+  }, [hasMore, isLoadingProducts, isLoadingMore, selectedCategory, searchQuery, loadProducts]);
 
-const handleGuardedModifierModal = (prod) => {
-  if (!guardDeliveryCustomerAuth()) return;
-  setModifierModalItem(prod);
-};
+  // ── 7. Cart & Order Handlers ───────────────────────────
 
-const handleGuardedComboModal = (prod) => {
-  if (!guardDeliveryCustomerAuth()) return;
-  setComboModalItem(prod);
-};
-
-const handleGuardedVariationModal = (prod) => {
-  if (!guardDeliveryCustomerAuth()) return;
-  setVariationModalItem(prod);
-};
-
-const handleAddToCart = (product, selectionOrModifiers = null) => {
-  if (!guardDeliveryCustomerAuth()) return;
-  const isCombo = product.product_type === 'combo';
-  let modifierEntries = [];
-  let comboSelections = [];
-  let legacyModifiers = [];
-  let selectedVariation = product._selectedVariation || null;
-  let addQty = 1;
-
-  if (Array.isArray(selectionOrModifiers)) {
-    legacyModifiers = selectionOrModifiers;
-  } else if (selectionOrModifiers && typeof selectionOrModifiers === 'object') {
-    modifierEntries = Array.isArray(selectionOrModifiers.modifierEntries)
-      ? selectionOrModifiers.modifierEntries
-      : [];
-    comboSelections = Array.isArray(selectionOrModifiers.comboSelections)
-      ? selectionOrModifiers.comboSelections
-      : [];
-    legacyModifiers = Array.isArray(selectionOrModifiers.legacyModifiers)
-      ? selectionOrModifiers.legacyModifiers
-      : [];
-    if (selectionOrModifiers.selectedVariation) {
-      selectedVariation = selectionOrModifiers.selectedVariation;
+  const guardDeliveryCustomerAuth = () => {
+    if (isDelivery && !customer) {
+      setAuthError('Please log in or sign up to add products to your Food Delivery cart.');
+      setShowAuthModal(true);
+      return false;
     }
-    addQty = Math.max(1, parseInt(selectionOrModifiers.quantity, 10) || 1);
-  }
+    return true;
+  };
 
-  let modifiersTotal = 0;
-  if (comboSelections.length > 0) {
-    for (const ci of comboSelections) {
-      for (const m of ci.modifiers || []) {
+  const handleGuardedModifierModal = (prod) => {
+    if (!guardDeliveryCustomerAuth()) return;
+    setModifierModalItem(prod);
+  };
+
+  const handleGuardedComboModal = (prod) => {
+    if (!guardDeliveryCustomerAuth()) return;
+    setComboModalItem(prod);
+  };
+
+  const handleGuardedVariationModal = (prod) => {
+    if (!guardDeliveryCustomerAuth()) return;
+    setVariationModalItem(prod);
+  };
+
+  const handleAddToCart = (product, selectionOrModifiers = null) => {
+    if (!guardDeliveryCustomerAuth()) return;
+    const isCombo = product.product_type === 'combo';
+    let modifierEntries = [];
+    let comboSelections = [];
+    let legacyModifiers = [];
+    let selectedVariation = product._selectedVariation || null;
+    let addQty = 1;
+
+    if (Array.isArray(selectionOrModifiers)) {
+      legacyModifiers = selectionOrModifiers;
+    } else if (selectionOrModifiers && typeof selectionOrModifiers === 'object') {
+      modifierEntries = Array.isArray(selectionOrModifiers.modifierEntries)
+        ? selectionOrModifiers.modifierEntries
+        : [];
+      comboSelections = Array.isArray(selectionOrModifiers.comboSelections)
+        ? selectionOrModifiers.comboSelections
+        : [];
+      legacyModifiers = Array.isArray(selectionOrModifiers.legacyModifiers)
+        ? selectionOrModifiers.legacyModifiers
+        : [];
+      if (selectionOrModifiers.selectedVariation) {
+        selectedVariation = selectionOrModifiers.selectedVariation;
+      }
+      addQty = Math.max(1, parseInt(selectionOrModifiers.quantity, 10) || 1);
+    }
+
+    let modifiersTotal = 0;
+    if (comboSelections.length > 0) {
+      for (const ci of comboSelections) {
+        for (const m of ci.modifiers || []) {
+          modifiersTotal += (parseFloat(m.unit_price) || 0) * (parseInt(m.quantity, 10) || 1);
+        }
+      }
+    } else if (modifierEntries.length > 0) {
+      for (const m of modifierEntries) {
         modifiersTotal += (parseFloat(m.unit_price) || 0) * (parseInt(m.quantity, 10) || 1);
       }
+    } else if (legacyModifiers.length > 0) {
+      for (const m of legacyModifiers) {
+        modifiersTotal += parseFloat(m.price) || 0;
+      }
     }
-  } else if (modifierEntries.length > 0) {
-    for (const m of modifierEntries) {
-      modifiersTotal += (parseFloat(m.unit_price) || 0) * (parseInt(m.quantity, 10) || 1);
-    }
-  } else if (legacyModifiers.length > 0) {
-    for (const m of legacyModifiers) {
-      modifiersTotal += parseFloat(m.price) || 0;
-    }
-  }
-  modifiersTotal = round2(modifiersTotal);
+    modifiersTotal = round2(modifiersTotal);
 
-  const basePrice = round2(
-    parseFloat(selectedVariation ? selectedVariation.price : product.price) || 0
-  );
-  const unitPrice = round2(basePrice + modifiersTotal);
-  const cartKey = buildCartSignature({
-    product,
-    variationId: selectedVariation?.id || null,
-    unitPrice,
-    modifierEntries,
-    comboSelections,
-    legacyModifiers,
-  });
+    const basePrice = round2(
+      parseFloat(selectedVariation ? selectedVariation.price : product.price) || 0
+    );
+    const unitPrice = round2(basePrice + modifiersTotal);
+    const cartKey = buildCartSignature({
+      product,
+      variationId: selectedVariation?.id || null,
+      unitPrice,
+      modifierEntries,
+      comboSelections,
+      legacyModifiers,
+    });
 
-  setCart((prev) => {
-    const existingIndex = prev.findIndex((item) => item.cartKey === cartKey);
-    if (existingIndex !== -1) {
-      const updated = [...prev];
-      const nextQty = updated[existingIndex].quantity + addQty;
-      updated[existingIndex] = {
-        ...updated[existingIndex],
-        quantity: nextQty,
-        total: round2(nextQty * updated[existingIndex].unitPrice),
-      };
-      return updated;
-    }
-    return [
-      ...prev,
-      {
-        cartKey,
-        product_id: product.id,
-        ...(selectedVariation
-          ? {
+    setCart((prev) => {
+      const existingIndex = prev.findIndex((item) => item.cartKey === cartKey);
+      if (existingIndex !== -1) {
+        const updated = [...prev];
+        const nextQty = updated[existingIndex].quantity + addQty;
+        updated[existingIndex] = {
+          ...updated[existingIndex],
+          quantity: nextQty,
+          total: round2(nextQty * updated[existingIndex].unitPrice),
+        };
+        return updated;
+      }
+      return [
+        ...prev,
+        {
+          cartKey,
+          product_id: product.id,
+          ...(selectedVariation
+            ? {
               variation_id: selectedVariation.id,
               variation_sku: selectedVariation.sku || null,
               variation_barcode: selectedVariation.barcode || null,
               variation_label: selectedVariation.combination_label || null,
               variation_options_json: selectedVariation.options || [],
             }
-          : {}),
-        product_name: product.name,
-        product_type: product.product_type || (isCombo ? 'combo' : 'normal'),
-        base_price: basePrice,
-        modifiersTotal,
-        unitPrice,
-        quantity: addQty,
-        total: round2(unitPrice * addQty),
-        track_stock: isTrackStockEnabled(
-          selectedVariation ? selectedVariation.track_stock : product.track_stock
-        ),
-        modifier_entries: modifierEntries,
-        combo_selections: comboSelections,
-        modifiers: legacyModifiers,
-        combo_items: product.combo_items || [],
-        product_tax_enabled: Boolean(
-          product.product_tax_enabled === true ||
+            : {}),
+          product_name: product.name,
+          product_type: product.product_type || (isCombo ? 'combo' : 'normal'),
+          base_price: basePrice,
+          modifiersTotal,
+          unitPrice,
+          quantity: addQty,
+          total: round2(unitPrice * addQty),
+          track_stock: isTrackStockEnabled(
+            selectedVariation ? selectedVariation.track_stock : product.track_stock
+          ),
+          modifier_entries: modifierEntries,
+          combo_selections: comboSelections,
+          modifiers: legacyModifiers,
+          combo_items: product.combo_items || [],
+          product_tax_enabled: Boolean(
+            product.product_tax_enabled === true ||
             product.product_tax_enabled === 1 ||
             product.product_tax_enabled === '1' ||
             product.product_tax_enabled === 'true'
-        ),
-        product_tax_type: product.product_tax_type || null,
-        product_tax_id: product.product_tax_id ?? null,
-        product_tax_group_id: product.product_tax_group_id ?? null,
-        product_tax_name: product.product_tax_name || null,
-        product_tax_percentage:
-          product.product_tax_percentage != null ? Number(product.product_tax_percentage) : null,
-      },
-    ];
+          ),
+          product_tax_type: product.product_tax_type || null,
+          product_tax_id: product.product_tax_id ?? null,
+          product_tax_group_id: product.product_tax_group_id ?? null,
+          product_tax_name: product.product_tax_name || null,
+          product_tax_percentage:
+            product.product_tax_percentage != null ? Number(product.product_tax_percentage) : null,
+        },
+      ];
+    });
+  };
+
+  const handleUpdateCartQty = (cartKey, delta) => {
+    setCart((prev) => {
+      return prev
+        .map((item) => {
+          if (item.cartKey === cartKey) {
+            const newQty = item.quantity + delta;
+            if (newQty <= 0) return null;
+            return {
+              ...item,
+              quantity: newQty,
+              total: parseFloat((newQty * item.unitPrice).toFixed(2)),
+            };
+          }
+          return item;
+        })
+        .filter(Boolean);
+    });
+  };
+
+  const getProductCartQty = (productId) => {
+    return cart
+      .filter((item) => item.product_id === productId)
+      .reduce((sum, item) => sum + item.quantity, 0);
+  };
+
+  const cartTotals = calculateCartTotals(cart, {
+    taxPercentage: settings.tax_percentage,
+    activeTaxGroup,
+    roundOff,
+    productBasedTaxEnabled,
+    availableTaxes,
+    availableTaxGroups,
+    extraFee: deliveryFee,
   });
-};
+  const cartSubtotal = cartTotals.subtotal;
+  const cartTaxAmt = cartTotals.taxAmount;
+  const cartTaxBreakdown = cartTotals.taxBreakdown || [];
+  const cartTaxGroupName = cartTotals.taxGroupName || null;
+  const cartTaxGroupId = cartTotals.taxGroupId || null;
+  const cartHasProductWiseTax = Boolean(cartTotals.hasProductWiseTax);
+  const cartEffectiveTaxPercentage = cartTotals.taxPercentage;
+  const cartOriginalAmt = cartTotals.originalAmount;
+  const cartRoundOffAmt = cartTotals.roundOffAmount;
+  const cartRoundOffType = cartTotals.roundOffType;
+  const hasRoundOff = cartTotals.hasRoundOff;
+  const cartPayableAmt = cartTotals.payableAmount;
+  const cartGrandTotal = cartTotals.payableAmount;
+  const cartItemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
-const handleUpdateCartQty = (cartKey, delta) => {
-  setCart((prev) => {
-    return prev
-      .map((item) => {
-        if (item.cartKey === cartKey) {
-          const newQty = item.quantity + delta;
-          if (newQty <= 0) return null;
-          return {
-            ...item,
-            quantity: newQty,
-            total: parseFloat((newQty * item.unitPrice).toFixed(2)),
-          };
-        }
-        return item;
-      })
-      .filter(Boolean);
-  });
-};
-
-const getProductCartQty = (productId) => {
-  return cart
-    .filter((item) => item.product_id === productId)
-    .reduce((sum, item) => sum + item.quantity, 0);
-};
-
-const cartTotals = calculateCartTotals(cart, {
-  taxPercentage: settings.tax_percentage,
-  activeTaxGroup,
-  roundOff,
-  productBasedTaxEnabled,
-  availableTaxes,
-  availableTaxGroups,
-  extraFee: deliveryFee,
-});
-const cartSubtotal = cartTotals.subtotal;
-const cartTaxAmt = cartTotals.taxAmount;
-const cartTaxBreakdown = cartTotals.taxBreakdown || [];
-const cartTaxGroupName = cartTotals.taxGroupName || null;
-const cartTaxGroupId = cartTotals.taxGroupId || null;
-const cartHasProductWiseTax = Boolean(cartTotals.hasProductWiseTax);
-const cartEffectiveTaxPercentage = cartTotals.taxPercentage;
-const cartOriginalAmt = cartTotals.originalAmount;
-const cartRoundOffAmt = cartTotals.roundOffAmount;
-const cartRoundOffType = cartTotals.roundOffType;
-const hasRoundOff = cartTotals.hasRoundOff;
-const cartPayableAmt = cartTotals.payableAmount;
-const cartGrandTotal = cartTotals.payableAmount;
-const cartItemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
-
-const handlePlaceOrder = async (overridePaymentMethod) => {
-  if (cart.length === 0) return;
-  const activeGuestSession = !isDelivery && !customer && isGuest && guestLoginEnabled;
-  if (!customer && !activeGuestSession) {
-    setShowAuthModal(true);
-    setAuthError(
-      isDelivery
-        ? 'Guest checkout is not allowed. Please sign in or sign up to place your delivery order.'
-        : 'Please sign in or register to place your order.'
-    );
-    return;
-  }
-
-  const effectivePayment = (typeof overridePaymentMethod === 'string' && overridePaymentMethod.trim())
-    ? overridePaymentMethod.trim()
-    : selectedPaymentMethod;
-
-  // ── Food Delivery Flow: creates record ONLY in `delivery_orders` (status = Pending) ──
-  if (isDelivery) {
-    const cleanAddr = String(deliveryAddress || customer?.address || '').trim();
-    if (!cleanAddr) {
-      setOrderError('Delivery address is required before placing your order.');
+  const handlePlaceOrder = async (overridePaymentMethod) => {
+    if (cart.length === 0) return;
+    const activeGuestSession = !isDelivery && !customer && isGuest && guestLoginEnabled;
+    if (!customer && !activeGuestSession) {
+      setShowAuthModal(true);
+      setAuthError(
+        isDelivery
+          ? 'Guest checkout is not allowed. Please sign in or sign up to place your delivery order.'
+          : 'Please sign in or register to place your order.'
+      );
       return;
+    }
+
+    const effectivePayment = (typeof overridePaymentMethod === 'string' && overridePaymentMethod.trim())
+      ? overridePaymentMethod.trim()
+      : selectedPaymentMethod;
+
+    // ── Food Delivery Flow: creates record ONLY in `delivery_orders` (status = Pending) ──
+    if (isDelivery) {
+      const cleanAddr = String(deliveryAddress || customer?.address || '').trim();
+      if (!cleanAddr) {
+        setOrderError('Delivery address is required before placing your order.');
+        return;
+      }
+
+      setIsPlacingOrder(true);
+      setOrderError('');
+      try {
+        const trackedItems = buildTrackedValidationPayload(cart, products);
+        if (trackedItems.length > 0) {
+          const check = await validateStocksApi({
+            items: trackedItems,
+            businessId: businessId || null,
+            locationId: locationId ? Number(locationId) : null,
+          });
+          if (!check || check.valid !== true) {
+            setOrderError(formatOutOfStockError(check));
+            loadProducts(1, selectedCategory, false);
+            return;
+          }
+        }
+
+        const orderItemsPayload = cart.map((item) => buildOrderItemPayload(item));
+        const delPayload = {
+          business_id: businessId || null,
+          location_id: locationId ? Number(locationId) : null,
+          items: orderItemsPayload,
+          delivery_address: cleanAddr,
+          payment_method: effectivePayment || 'Cash on Delivery',
+          ...(customer?.latitude != null && customer?.longitude != null
+            ? {
+              delivery_latitude: Number(customer.latitude),
+              delivery_longitude: Number(customer.longitude),
+            }
+            : {}),
+        };
+        const data = await placeDeliveryOrder(delPayload, token);
+        if (data && data.success && data.order) {
+          setCart([]);
+          loadProducts(1, selectedCategory, false);
+          navigateTo('/orders');
+        } else {
+          if (isOutOfStockResponse(data)) {
+            setOrderError(formatOutOfStockError(data));
+            loadProducts(1, selectedCategory, false);
+          } else {
+            setOrderError(data?.message || 'Failed to place delivery order.');
+          }
+        }
+      } catch (err) {
+        console.error('Delivery order placement error:', err);
+        setOrderError('Network error placing delivery order. Please try again.');
+      } finally {
+        setIsPlacingOrder(false);
+      }
+      return;
+    }
+
+    const isPayAtCounterChoice = (val) => {
+      const v = String(val || '').trim().toLowerCase();
+      return v === 'pay at counter' || v === 'pay_at_counter';
+    };
+    const isCashChoice = (pm) => {
+      const code = String(pm?.code || '').trim().toLowerCase();
+      const name = String(pm?.name || '').trim().toLowerCase();
+      return code === 'cash' || name === 'cash' || name === 'pay at counter';
+    };
+    const lockedPayAtCounter = Boolean(
+      isStaticQr && activeOrder && isPayAtCounterChoice(activeOrder.payment_method)
+    );
+    const selectableMethods = activeGuestSession
+      ? paymentMethods.filter((pm) => {
+        const txt = `${pm?.code || ''} ${pm?.name || ''}`.toLowerCase();
+        return !/customer.?credits?|customer.?points?/.test(txt) && !/^(credits?|points?)$/i.test(String(pm?.code || pm?.name || '').trim());
+      })
+      : paymentMethods;
+    const hasCashInSelectable = selectableMethods.some((m) => isCashChoice(m));
+    const validPayment = lockedPayAtCounter
+      ? { name: 'Pay at Counter', code: 'cash' }
+      : (usesTakeawayPayment && isPayAtCounterChoice(effectivePayment) && hasCashInSelectable)
+        ? { name: 'Pay at Counter', code: 'cash' }
+        : selectableMethods.find((m) => m.name === effectivePayment);
+    if (usesTakeawayPayment && !validPayment) {
+      setOrderError(
+        selectableMethods.length === 0
+          ? 'No payment methods are currently available for Smart Ordering. Please contact restaurant staff.'
+          : 'Please select a valid payment method before placing your order.'
+      );
+      return;
+    }
+
+    if (effectivePayment && effectivePayment !== selectedPaymentMethod) {
+      setSelectedPaymentMethod(effectivePayment);
     }
 
     setIsPlacingOrder(true);
     setOrderError('');
+
     try {
-      const trackedItems = buildTrackedValidationPayload(cart, products);
-      if (trackedItems.length > 0) {
-        const check = await validateStocksApi({
-          items: trackedItems,
-          businessId: businessId || null,
-          locationId: locationId ? Number(locationId) : null,
-        });
-        if (!check || check.valid !== true) {
-          setOrderError(formatOutOfStockError(check));
-          loadProducts(1, selectedCategory, false);
-          return;
-        }
-      }
-
       const orderItemsPayload = cart.map((item) => buildOrderItemPayload(item));
-      const delPayload = {
-        business_id: businessId || null,
-        location_id: locationId ? Number(locationId) : null,
-        items: orderItemsPayload,
-        delivery_address: cleanAddr,
-        payment_method: effectivePayment || 'Cash on Delivery',
-        ...(customer?.latitude != null && customer?.longitude != null
-          ? {
-              delivery_latitude: Number(customer.latitude),
-              delivery_longitude: Number(customer.longitude),
-            }
-          : {}),
-      };
-      const data = await placeDeliveryOrder(delPayload, token);
-      if (data && data.success && data.order) {
-        setCart([]);
-        loadProducts(1, selectedCategory, false);
-        navigateTo('/orders');
-      } else {
-        if (isOutOfStockResponse(data)) {
-          setOrderError(formatOutOfStockError(data));
-          loadProducts(1, selectedCategory, false);
-        } else {
-          setOrderError(data?.message || 'Failed to place delivery order.');
+      const trackedItems = buildTrackedValidationPayload(cart, products);
+
+      // ── Takeaway & Static QR Flow ──
+      if (usesTakeawayPayment) {
+        if (trackedItems.length > 0) {
+          const check = await validateStocksApi({
+            items: trackedItems,
+            businessId: businessId || null,
+            locationId: locationId ? Number(locationId) : null,
+          });
+          if (!check || check.valid !== true) {
+            setOrderError(formatOutOfStockError(check));
+            loadProducts(1, selectedCategory, false);
+            return;
+          }
         }
-      }
-    } catch (err) {
-      console.error('Delivery order placement error:', err);
-      setOrderError('Network error placing delivery order. Please try again.');
-    } finally {
-      setIsPlacingOrder(false);
-    }
-    return;
-  }
 
-  const isPayAtCounterChoice = (val) => {
-    const v = String(val || '').trim().toLowerCase();
-    return v === 'pay at counter' || v === 'pay_at_counter';
-  };
-  const isCashChoice = (pm) => {
-    const code = String(pm?.code || '').trim().toLowerCase();
-    const name = String(pm?.name || '').trim().toLowerCase();
-    return code === 'cash' || name === 'cash' || name === 'pay at counter';
-  };
-  const lockedPayAtCounter = Boolean(
-    isStaticQr && activeOrder && isPayAtCounterChoice(activeOrder.payment_method)
-  );
-  const selectableMethods = activeGuestSession
-    ? paymentMethods.filter((pm) => {
-        const txt = `${pm?.code || ''} ${pm?.name || ''}`.toLowerCase();
-        return !/customer.?credits?|customer.?points?/.test(txt) && !/^(credits?|points?)$/i.test(String(pm?.code || pm?.name || '').trim());
-      })
-    : paymentMethods;
-  const hasCashInSelectable = selectableMethods.some((m) => isCashChoice(m));
-  const validPayment = lockedPayAtCounter
-    ? { name: 'Pay at Counter', code: 'cash' }
-    : (usesTakeawayPayment && isPayAtCounterChoice(effectivePayment) && hasCashInSelectable)
-      ? { name: 'Pay at Counter', code: 'cash' }
-      : selectableMethods.find((m) => m.name === effectivePayment);
-  if (usesTakeawayPayment && !validPayment) {
-    setOrderError(
-      selectableMethods.length === 0
-        ? 'No payment methods are currently available for Smart Ordering. Please contact restaurant staff.'
-        : 'Please select a valid payment method before placing your order.'
-    );
-    return;
-  }
+        const rawChosen = validPayment ? validPayment.name : (effectivePayment || 'Card');
+        const isPayAtCounter = lockedPayAtCounter || isPayAtCounterChoice(rawChosen) || isCashChoice(validPayment);
+        const chosenPayment = isPayAtCounter ? 'Pay at Counter' : rawChosen;
 
-  if (effectivePayment && effectivePayment !== selectedPaymentMethod) {
-    setSelectedPaymentMethod(effectivePayment);
-  }
+        // Static QR with an existing active Pay at Counter order appends directly to the same order.
+        if (isStaticQr && activeOrder) {
+          const effectiveOrderLoc = locationId || tableInfo?.location_id || null;
+          const appendPayload = {
+            business_id: businessId || tableInfo?.business_id || null,
+            ...(effectiveOrderLoc ? { location_id: Number(effectiveOrderLoc) } : {}),
+            table_id: tableId,
+            table_name: tableInfo?.table_name || `Table ${tableId}`,
+            floor_id: tableInfo?.floor_id || null,
+            floor_name: tableInfo?.floor_name || 'Ground Floor',
+            is_static_qr: true,
+            is_guest: activeGuestSession,
+            customer_id: activeGuestSession ? null : (customer?.id || null),
+            customer_name: activeGuestSession ? null : (customer?.name || null),
+            customer_phone: activeGuestSession ? null : (customer?.phone || null),
+            payment_method: 'Pay at Counter',
+            items: orderItemsPayload,
+            subtotal: cartSubtotal,
+            tax_percentage: cartEffectiveTaxPercentage,
+            tax_group_id: cartTaxGroupId,
+            tax_amount: cartTaxAmt,
+            product_based_tax_enabled: productBasedTaxEnabled,
+            original_amount: cartOriginalAmt,
+            round_off_amount: cartRoundOffAmt,
+            round_off_type: cartRoundOffType,
+            payable_amount: cartPayableAmt,
+            grand_total: cartGrandTotal,
+            order_type: 'DineIn',
+            order_status: activeOrder.order_status || 'Pending',
+          };
 
-  setIsPlacingOrder(true);
-  setOrderError('');
-
-  try {
-    const orderItemsPayload = cart.map((item) => buildOrderItemPayload(item));
-    const trackedItems = buildTrackedValidationPayload(cart, products);
-
-    // ── Takeaway & Static QR Flow ──
-    if (usesTakeawayPayment) {
-      if (trackedItems.length > 0) {
-        const check = await validateStocksApi({
-          items: trackedItems,
-          businessId: businessId || null,
-          locationId: locationId ? Number(locationId) : null,
-        });
-        if (!check || check.valid !== true) {
-          setOrderError(formatOutOfStockError(check));
-          loadProducts(1, selectedCategory, false);
+          const appendData = await submitTableOrder(tableId, appendPayload, activeGuestSession ? '' : token);
+          if (appendData.success && appendData.order) {
+            setCart([]);
+            loadProducts(1, selectedCategory, false);
+            setActiveOrder(appendData.order);
+            setViewMode('current_order');
+          } else if (appendData?.code === 'TABLE_AWAITING_CLEANING') {
+            setActiveOrder(null);
+            setTableInfo((prev) => (prev ? { ...prev, status: 'Completed' } : prev));
+            setOrderError(appendData.message || 'This table is already paid and awaiting cleaning.');
+            setViewMode('table_paid');
+          } else if (isOutOfStockResponse(appendData)) {
+            setOrderError(formatOutOfStockError(appendData));
+            loadProducts(1, selectedCategory, false);
+          } else {
+            setOrderError(appendData?.message || 'Failed to add items to table order.');
+          }
           return;
         }
-      }
 
-      const rawChosen = validPayment ? validPayment.name : (effectivePayment || 'Card');
-      const isPayAtCounter = lockedPayAtCounter || isPayAtCounterChoice(rawChosen) || isCashChoice(validPayment);
-      const chosenPayment = isPayAtCounter ? 'Pay at Counter' : rawChosen;
-
-      // Static QR with an existing active Pay at Counter order appends directly to the same order.
-      if (isStaticQr && activeOrder) {
-        const effectiveOrderLoc = locationId || tableInfo?.location_id || null;
-        const appendPayload = {
-          business_id: businessId || tableInfo?.business_id || null,
-          ...(effectiveOrderLoc ? { location_id: Number(effectiveOrderLoc) } : {}),
-          table_id: tableId,
-          table_name: tableInfo?.table_name || `Table ${tableId}`,
-          floor_id: tableInfo?.floor_id || null,
-          floor_name: tableInfo?.floor_name || 'Ground Floor',
-          is_static_qr: true,
+        const effectiveOrderLoc = isStaticQr ? (locationId || tableInfo?.location_id || null) : (locationId || null);
+        const takeawayPayload = {
+          business_id: businessId || (isStaticQr ? (tableInfo?.business_id || null) : null),
+          location_id: effectiveOrderLoc ? Number(effectiveOrderLoc) : null,
+          channel: 'Smart Ordering',
+          ...(isStaticQr
+            ? {
+              is_static_qr: true,
+              table_id: tableId,
+              table_name: tableInfo?.table_name || `Table ${tableId}`,
+              floor_id: tableInfo?.floor_id || null,
+              floor_name: tableInfo?.floor_name || 'Ground Floor',
+            }
+            : {}),
           is_guest: activeGuestSession,
           customer_id: activeGuestSession ? null : (customer?.id || null),
           customer_name: activeGuestSession ? null : (customer?.name || null),
           customer_phone: activeGuestSession ? null : (customer?.phone || null),
-          payment_method: 'Pay at Counter',
+          payment_method: chosenPayment,
           items: orderItemsPayload,
           subtotal: cartSubtotal,
           tax_percentage: cartEffectiveTaxPercentage,
@@ -1927,49 +1984,88 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
           round_off_type: cartRoundOffType,
           payable_amount: cartPayableAmt,
           grand_total: cartGrandTotal,
-          order_type: 'DineIn',
-          order_status: activeOrder.order_status || 'Pending',
+          order_type: isStaticQr ? 'DineIn' : 'QuickSale',
+          order_status: isPayAtCounter ? 'Pending' : 'Completed',
+          payment_status: isPayAtCounter ? 'Unpaid' : 'Paid',
+          payment_status: isPayAtCounter ? 'Pending' : 'Paid',
         };
 
-        const appendData = await submitTableOrder(tableId, appendPayload, activeGuestSession ? '' : token);
-        if (appendData.success && appendData.order) {
+        const data = await submitTakeawayOrder(takeawayPayload, activeGuestSession ? '' : token);
+
+        if (data.success && data.order) {
           setCart([]);
           loadProducts(1, selectedCategory, false);
-          setActiveOrder(appendData.order);
-          setViewMode('current_order');
-        } else if (appendData?.code === 'TABLE_AWAITING_CLEANING') {
+          if (isStaticQr && isPayAtCounter) {
+            setActiveOrder(data.order);
+            setTableInfo((prev) => (prev ? { ...prev, status: 'Reserved' } : prev));
+            setViewMode('current_order');
+            return;
+          }
+          if (isStaticQr && !isPayAtCounter) {
+            setTableInfo((prev) => (prev ? { ...prev, status: 'Completed' } : prev));
+          }
+          const completedOrderPayload = {
+            ...data.order,
+            is_takeaway: Boolean(isTakeaway),
+          };
+          setCompletedTakeawayOrder(completedOrderPayload);
+          try {
+            sessionStorage.setItem(`smart_ordering_takeaway_order_${scopedSuffix}`, JSON.stringify(completedOrderPayload));
+          } catch { }
+          setViewMode('takeaway_success');
+        } else if (data?.code === 'TABLE_AWAITING_CLEANING') {
           setActiveOrder(null);
           setTableInfo((prev) => (prev ? { ...prev, status: 'Completed' } : prev));
-          setOrderError(appendData.message || 'This table is already paid and awaiting cleaning.');
+          setOrderError(data.message || 'This table is already paid and awaiting cleaning.');
           setViewMode('table_paid');
-        } else if (isOutOfStockResponse(appendData)) {
-          setOrderError(formatOutOfStockError(appendData));
-          loadProducts(1, selectedCategory, false);
+        } else if (data?.code === 'ORDER_ALREADY_ACTIVE') {
+          checkActiveOrder();
+          setOrderError(data.message || 'This table already has an active Pay at Counter order.');
         } else {
-          setOrderError(appendData?.message || 'Failed to add items to table order.');
+          if (isOutOfStockResponse(data)) {
+            setOrderError(formatOutOfStockError(data));
+            loadProducts(1, selectedCategory, false);
+          } else {
+            setOrderError(data?.message || 'Network error connecting to restaurant server. Please check your connection and try again.');
+          }
         }
         return;
       }
 
-      const effectiveOrderLoc = isStaticQr ? (locationId || tableInfo?.location_id || null) : (locationId || null);
-      const takeawayPayload = {
-        business_id: businessId || (isStaticQr ? (tableInfo?.business_id || null) : null),
-        location_id: effectiveOrderLoc ? Number(effectiveOrderLoc) : null,
-        channel: 'Smart Ordering',
-        ...(isStaticQr
-          ? {
-              is_static_qr: true,
-              table_id: tableId,
-              table_name: tableInfo?.table_name || `Table ${tableId}`,
-              floor_id: tableInfo?.floor_id || null,
-              floor_name: tableInfo?.floor_name || 'Ground Floor',
-            }
-          : {}),
+      // ── Dine-In Table Flow: Kitchen In ──
+      if (qrToken) {
+        const tokenStillValid = await validateDynamicQrSession();
+        if (!tokenStillValid) {
+          setOrderError('QR Code Expired. Please Scan a New QR Code.');
+          return;
+        }
+      }
+
+      const effectiveOrderLoc = locationId || tableInfo?.location_id || null;
+      if (trackedItems.length > 0) {
+        const check = await validateStocksApi({
+          items: trackedItems,
+          businessId: businessId || tableInfo?.business_id || null,
+          locationId: effectiveOrderLoc ? Number(effectiveOrderLoc) : null,
+        });
+        if (!check || check.valid !== true) {
+          setOrderError(formatOutOfStockError(check));
+          loadProducts(1, selectedCategory, false);
+          return;
+        }
+      }
+      const payload = {
+        business_id: businessId || tableInfo?.business_id || null,
+        ...(effectiveOrderLoc ? { location_id: Number(effectiveOrderLoc) } : {}),
+        table_id: tableId,
+        table_name: tableInfo?.table_name || `Table ${tableId}`,
+        floor_id: tableInfo?.floor_id || null,
+        floor_name: tableInfo?.floor_name || 'Ground Floor',
         is_guest: activeGuestSession,
         customer_id: activeGuestSession ? null : (customer?.id || null),
         customer_name: activeGuestSession ? null : (customer?.name || null),
         customer_phone: activeGuestSession ? null : (customer?.phone || null),
-        payment_method: chosenPayment,
+        payment_method: validPayment ? validPayment.name : 'Cash',
         items: orderItemsPayload,
         subtotal: cartSubtotal,
         tax_percentage: cartEffectiveTaxPercentage,
@@ -1981,768 +2077,676 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
         round_off_type: cartRoundOffType,
         payable_amount: cartPayableAmt,
         grand_total: cartGrandTotal,
-        order_type: isStaticQr ? 'DineIn' : 'QuickSale',
-        order_status: isPayAtCounter ? 'Pending' : 'Completed',
-        payment_status: isPayAtCounter ? 'Unpaid' : 'Paid',
+        order_type: 'DineIn',
+        order_status: 'KitchenIn',
+        ...(qrToken ? { qr_token: qrToken } : {}),
       };
 
-      const data = await submitTakeawayOrder(takeawayPayload, activeGuestSession ? '' : token);
+      const data = await submitTableOrder(tableId, payload, activeGuestSession ? '' : token);
 
       if (data.success && data.order) {
         setCart([]);
         loadProducts(1, selectedCategory, false);
-        if (isStaticQr && isPayAtCounter) {
-          setActiveOrder(data.order);
-          setTableInfo((prev) => (prev ? { ...prev, status: 'Reserved' } : prev));
-          setViewMode('current_order');
-          return;
-        }
-        if (isStaticQr && !isPayAtCounter) {
-          setTableInfo((prev) => (prev ? { ...prev, status: 'Completed' } : prev));
-        }
-        const completedOrderPayload = {
-          ...data.order,
-          is_takeaway: Boolean(isTakeaway),
-        };
-        setCompletedTakeawayOrder(completedOrderPayload);
-        try {
-          sessionStorage.setItem(`smart_ordering_takeaway_order_${scopedSuffix}`, JSON.stringify(completedOrderPayload));
-        } catch { }
-        setViewMode('takeaway_success');
-      } else if (data?.code === 'TABLE_AWAITING_CLEANING') {
-        setActiveOrder(null);
-        setTableInfo((prev) => (prev ? { ...prev, status: 'Completed' } : prev));
-        setOrderError(data.message || 'This table is already paid and awaiting cleaning.');
-        setViewMode('table_paid');
-      } else if (data?.code === 'ORDER_ALREADY_ACTIVE') {
-        checkActiveOrder();
-        setOrderError(data.message || 'This table already has an active Pay at Counter order.');
-      } else {
-        if (isOutOfStockResponse(data)) {
-          setOrderError(formatOutOfStockError(data));
-          loadProducts(1, selectedCategory, false);
-        } else {
-          setOrderError(data?.message || 'Network error connecting to restaurant server. Please check your connection and try again.');
-        }
-      }
-      return;
-    }
-
-    // ── Dine-In Table Flow: Kitchen In ──
-    if (qrToken) {
-      const tokenStillValid = await validateDynamicQrSession();
-      if (!tokenStillValid) {
-        setOrderError('QR Code Expired. Please Scan a New QR Code.');
-        return;
-      }
-    }
-
-    const effectiveOrderLoc = locationId || tableInfo?.location_id || null;
-    if (trackedItems.length > 0) {
-      const check = await validateStocksApi({
-        items: trackedItems,
-        businessId: businessId || tableInfo?.business_id || null,
-        locationId: effectiveOrderLoc ? Number(effectiveOrderLoc) : null,
-      });
-      if (!check || check.valid !== true) {
-        setOrderError(formatOutOfStockError(check));
+        setActiveOrder(data.order);
+        setViewMode('current_order');
+      } else if (isOutOfStockResponse(data)) {
+        setOrderError(formatOutOfStockError(data));
         loadProducts(1, selectedCategory, false);
-        return;
+      } else if (
+        data &&
+        (data.expired === true ||
+          data.code === 'QR_TOKEN_EXPIRED' ||
+          data.code === 'QR_TOKEN_INVALID' ||
+          data.code === 'QR_TOKEN_NOT_FOUND')
+      ) {
+        const msg = data.message || 'QR Code Expired. Please Scan a New QR Code.';
+        setQrExpiredMessage(msg);
+        setQrExpired(true);
+        setActiveOrder(null);
+        setOrderError(msg);
+        setViewMode('qr_expired');
+      } else {
+        setOrderError(data?.message || 'Network error connecting to restaurant server. Please check your connection and try again.');
       }
+    } catch (err) {
+      console.error('Order placement error:', err);
+      setOrderError('Network error connecting to restaurant server. Please check your connection and try again.');
+    } finally {
+      setIsPlacingOrder(false);
     }
-    const payload = {
-      business_id: businessId || tableInfo?.business_id || null,
-      ...(effectiveOrderLoc ? { location_id: Number(effectiveOrderLoc) } : {}),
-      table_id: tableId,
-      table_name: tableInfo?.table_name || `Table ${tableId}`,
-      floor_id: tableInfo?.floor_id || null,
-      floor_name: tableInfo?.floor_name || 'Ground Floor',
-      is_guest: activeGuestSession,
-      customer_id: activeGuestSession ? null : (customer?.id || null),
-      customer_name: activeGuestSession ? null : (customer?.name || null),
-      customer_phone: activeGuestSession ? null : (customer?.phone || null),
-      payment_method: validPayment ? validPayment.name : 'Cash',
-      items: orderItemsPayload,
-      subtotal: cartSubtotal,
-      tax_percentage: cartEffectiveTaxPercentage,
-      tax_group_id: cartTaxGroupId,
-      tax_amount: cartTaxAmt,
-      product_based_tax_enabled: productBasedTaxEnabled,
-      original_amount: cartOriginalAmt,
-      round_off_amount: cartRoundOffAmt,
-      round_off_type: cartRoundOffType,
-      payable_amount: cartPayableAmt,
-      grand_total: cartGrandTotal,
-      order_type: 'DineIn',
-      order_status: 'KitchenIn',
-      ...(qrToken ? { qr_token: qrToken } : {}),
-    };
+  };
 
-    const data = await submitTableOrder(tableId, payload, activeGuestSession ? '' : token);
+  // ── 8. Auth & Profile Handlers ─────────────────────────
 
-    if (data.success && data.order) {
-      setCart([]);
-      loadProducts(1, selectedCategory, false);
-      setActiveOrder(data.order);
-      setViewMode('current_order');
-    } else if (isOutOfStockResponse(data)) {
-      setOrderError(formatOutOfStockError(data));
-      loadProducts(1, selectedCategory, false);
-    } else if (
-      data &&
-      (data.expired === true ||
-        data.code === 'QR_TOKEN_EXPIRED' ||
-        data.code === 'QR_TOKEN_INVALID' ||
-        data.code === 'QR_TOKEN_NOT_FOUND')
-    ) {
-      const msg = data.message || 'QR Code Expired. Please Scan a New QR Code.';
-      setQrExpiredMessage(msg);
-      setQrExpired(true);
-      setActiveOrder(null);
-      setOrderError(msg);
-      setViewMode('qr_expired');
-    } else {
-      setOrderError(data?.message || 'Network error connecting to restaurant server. Please check your connection and try again.');
+  const handleAuthSubmit = async ({ isRegister, name, phone, dob, email, address, password }) => {
+    setAuthError('');
+    setAuthSuccess('');
+
+    if (!phone.trim()) {
+      setAuthError('Please enter your phone number.');
+      return;
     }
-  } catch (err) {
-    console.error('Order placement error:', err);
-    setOrderError('Network error connecting to restaurant server. Please check your connection and try again.');
-  } finally {
-    setIsPlacingOrder(false);
-  }
-};
-
-// ── 8. Auth & Profile Handlers ─────────────────────────
-
-const handleAuthSubmit = async ({ isRegister, name, phone, dob, email, address, password }) => {
-  setAuthError('');
-  setAuthSuccess('');
-
-  if (!phone.trim()) {
-    setAuthError('Please enter your phone number.');
-    return;
-  }
-  if (isRegister && !name.trim()) {
-    setAuthError('Please enter your full name.');
-    return;
-  }
-  const mustHavePassword = isDelivery || settings.register_with_password;
-  if (mustHavePassword && !String(password || '').trim()) {
-    setAuthError('Please enter your password.');
-    return;
-  }
-
-  setAuthLoading(true);
-
-  try {
-    const payload = {
-      phone: phone.trim(),
-      password: password ? password.trim() : undefined,
-      name: name ? name.trim() : undefined,
-      ...(isRegister && dob ? { dob: dob.trim() } : {}),
-      ...(isRegister && email ? { email: email.trim() } : {}),
-      ...(isRegister && address ? { address: address.trim() } : {}),
-      ...(isDelivery ? { channel: 'delivery', require_password: true } : {}),
-      business_id: businessId || tableInfo?.business_id || undefined,
-      ...(locationId ? { location_id: Number(locationId) } : {}),
-    };
-
-    const data = isRegister ? await customerRegister(payload) : await customerLogin(payload);
-
-    if (!data.success) {
-      setAuthError(data.message || 'Authentication failed.');
-      setAuthLoading(false);
+    if (isRegister && !name.trim()) {
+      setAuthError('Please enter your full name.');
+      return;
+    }
+    const mustHavePassword = isDelivery || settings.register_with_password;
+    if (mustHavePassword && !String(password || '').trim()) {
+      setAuthError('Please enter your password.');
       return;
     }
 
-    if (isDelivery && isRegister) {
-      setAuthSuccess('Account created! Please enter your password above to log in.');
+    setAuthLoading(true);
+
+    try {
+      const payload = {
+        phone: phone.trim(),
+        password: password ? password.trim() : undefined,
+        name: name ? name.trim() : undefined,
+        ...(isRegister && dob ? { dob: dob.trim() } : {}),
+        ...(isRegister && email ? { email: email.trim() } : {}),
+        ...(isRegister && address ? { address: address.trim() } : {}),
+        ...(isDelivery ? { channel: 'delivery', require_password: true } : {}),
+        business_id: businessId || tableInfo?.business_id || undefined,
+        ...(locationId ? { location_id: Number(locationId) } : {}),
+      };
+
+      const data = isRegister ? await customerRegister(payload) : await customerLogin(payload);
+
+      if (!data.success) {
+        setAuthError(data.message || 'Authentication failed.');
+        setAuthLoading(false);
+        return;
+      }
+
+      if (isDelivery && isRegister) {
+        setAuthSuccess('Account created! Please enter your password above to log in.');
+        setAuthLoading(false);
+        return 'registered_needs_login';
+      }
+
+      setCustomer(data.customer);
+      setToken(data.token);
+      setIsGuest(false);
+      localStorage.setItem('smart_ordering_customer', JSON.stringify(data.customer));
+      localStorage.setItem('smart_ordering_token', data.token);
+      if (data.customer?.address && !deliveryAddress.trim()) {
+        setDeliveryAddress(String(data.customer.address));
+      }
+      try { sessionStorage.removeItem('smart_ordering_guest'); } catch { }
+      setShowAuthModal(false);
+
+      // Call sync settings API after login/register to store latest Tax, Round Off and Payment Mode
+      await syncAppSettings();
+
+      if (!isDelivery && !usesTakeawayPayment) {
+        checkActiveOrder();
+      }
+    } catch (err) {
+      console.error('Auth error:', err);
+      setAuthError('Network error. Please try again.');
+    } finally {
       setAuthLoading(false);
-      return 'registered_needs_login';
     }
+  };
 
-    setCustomer(data.customer);
-    setToken(data.token);
+  const handleLogout = () => {
+    setCustomer(null);
+    setToken('');
     setIsGuest(false);
-    localStorage.setItem('smart_ordering_customer', JSON.stringify(data.customer));
-    localStorage.setItem('smart_ordering_token', data.token);
-    if (data.customer?.address && !deliveryAddress.trim()) {
-      setDeliveryAddress(String(data.customer.address));
-    }
-    try { sessionStorage.removeItem('smart_ordering_guest'); } catch { }
-    setShowAuthModal(false);
-
-    // Call sync settings API after login/register to store latest Tax, Round Off and Payment Mode
-    await syncAppSettings();
-
-    if (!isDelivery && !usesTakeawayPayment) {
-      checkActiveOrder();
-    }
-  } catch (err) {
-    console.error('Auth error:', err);
-    setAuthError('Network error. Please try again.');
-  } finally {
-    setAuthLoading(false);
-  }
-};
-
-const handleLogout = () => {
-  setCustomer(null);
-  setToken('');
-  setIsGuest(false);
-  localStorage.removeItem('smart_ordering_customer');
-  localStorage.removeItem('smart_ordering_token');
-  try { sessionStorage.removeItem('smart_ordering_guest'); } catch { }
-  if (isDelivery) {
-    navigateTo('/menu');
-  } else if (usesTakeawayPayment) {
-    navigateTo('/login');
-  } else {
-    navigateTo('/');
-    checkActiveOrder();
-  }
-};
-
-// ── 8b. Sign-Up & Login Page Handlers (/signup & /login) ──
-const handleRegisterSuccess = ({ phone, password }) => {
-  setAuthPrefill({ phone, password: isDelivery ? '' : password });
-  setAuthNotice(
-    isDelivery
-      ? 'Registration successful! Please enter your password to log in.'
-      : 'Registration successful! Please log in with your newly created credentials.'
-  );
-  navigateTo('/login');
-};
-
-const handleGoToLogin = () => {
-  setAuthNotice('');
-  navigateTo('/login');
-};
-
-const handleGoToSignUp = () => {
-  setAuthNotice('');
-  navigateTo('/signup');
-};
-
-const handleLoginSuccess = async (loggedInCustomer, authToken) => {
-  setCustomer(loggedInCustomer);
-  setToken(authToken);
-  setIsGuest(false);
-  if (loggedInCustomer?.address && !deliveryAddress.trim()) {
-    setDeliveryAddress(String(loggedInCustomer.address));
-  }
-  try {
-    localStorage.setItem('smart_ordering_customer', JSON.stringify(loggedInCustomer));
-    localStorage.setItem('smart_ordering_token', authToken);
-    sessionStorage.removeItem('smart_ordering_guest');
-  } catch { }
-
-  // Fetch and store latest Tax, Round Off and Payment Mode
-  await syncAppSettings();
-
-  if (isDelivery) {
-    setIsTakeaway(false);
-  } else if (tableId) {
-    setIsTakeaway(false);
-    try {
-      sessionStorage.setItem('smart_ordering_table_id', tableId);
-      sessionStorage.removeItem('smart_ordering_is_takeaway');
-    } catch { }
-  } else {
-    setIsTakeaway(true);
-    setTableInfo({ id: null, table_name: 'Takeaway', floor_name: 'Takeaway / Pickup' });
-    try {
-      sessionStorage.setItem('smart_ordering_is_takeaway', 'true');
-      sessionStorage.removeItem('smart_ordering_table_id');
-    } catch { }
-  }
-
-  setAuthNotice('');
-  if (!isDelivery && qrToken && tableId && !(await validateDynamicQrSession())) {
-    return;
-  }
-  navigateTo('/menu', { replace: true });
-};
-
-const handleGuestLogin = async () => {
-  if (isDelivery || !guestLoginEnabledRef.current) {
-    setShowAuthModal(true);
-    return;
-  }
-  setCustomer(null);
-  setToken('');
-  setIsGuest(true);
-  setShowAuthModal(false);
-  setAuthError('');
-  try {
     localStorage.removeItem('smart_ordering_customer');
     localStorage.removeItem('smart_ordering_token');
-    sessionStorage.setItem('smart_ordering_guest', 'true');
-  } catch { }
-
-  await syncAppSettings();
-
-  if (tableId) {
-    setIsTakeaway(false);
-    try {
-      sessionStorage.setItem('smart_ordering_table_id', tableId);
-      sessionStorage.removeItem('smart_ordering_is_takeaway');
-    } catch { }
-  } else {
-    setIsTakeaway(true);
-    setTableInfo({ id: null, table_name: 'Takeaway', floor_name: 'Takeaway / Pickup' });
-    try {
-      sessionStorage.setItem('smart_ordering_is_takeaway', 'true');
-      sessionStorage.removeItem('smart_ordering_table_id');
-    } catch { }
-  }
-
-  setAuthNotice('');
-  if (qrToken && tableId && !(await validateDynamicQrSession())) {
-    return;
-  }
-  navigateTo('/menu', { replace: true });
-};
-
-const tableNameDisplay = isDelivery
-  ? 'Food Delivery'
-  : (viewMode === 'signup' || viewMode === 'login' || isTakeaway)
-    ? 'Takeaway'
-    : (tableInfo?.table_name || (tableId ? `Table ${tableId}` : 'Table —'));
-
-// Group products by category when "All" is selected
-const groupedProducts = (() => {
-  if (selectedCategory !== 'all') {
-    return [{ category_id: selectedCategory, category_name: 'Selected Category', items: products }];
-  }
-
-  const map = new Map();
-  map.set('uncategorized', { category_id: null, category_name: 'General Menu', items: [] });
-
-  categories.forEach((cat) => {
-    map.set(cat.id, { category_id: cat.id, category_name: cat.name, items: [] });
-  });
-
-  products.forEach((p) => {
-    const catId = p.category_id;
-    if (catId && map.has(catId)) {
-      map.get(catId).items.push(p);
-    } else {
-      map.get('uncategorized').items.push(p);
-    }
-  });
-
-  return Array.from(map.values()).filter((group) => group.items.length > 0);
-})();
-
-const effectiveViewMode = (qrExpired || viewMode === 'qr_expired') ? 'qr_expired' : viewMode;
-const isLandingView = !isValidatingQr && (effectiveViewMode === 'landing' || effectiveViewMode === 'table_available');
-const isFullBleedView = isLandingView || effectiveViewMode === 'login';
-
-return (
-  <div className={`app-container ${isLandingView ? 'app-container-landing' : ''} ${isFullBleedView ? 'app-container-fullbleed' : ''}`}>
-    {/* ── HEADER ── */}
-      {!isValidatingQr &&
-    effectiveViewMode !== 'landing' &&
-    effectiveViewMode !== 'table_available' &&
-    effectiveViewMode !== 'login' &&
-    effectiveViewMode !== 'qr_expired' && (
-    <Header
-      logoUrl={logoUrl}
-      config={headlineConfig}
-      tableId={tableId}
-      tableNameDisplay={tableNameDisplay}
-      customer={customer}
-      isGuest={!isDelivery && isGuest && !customer}
-      isTakeaway={isTakeaway || effectiveViewMode === 'signup'}
-      isDelivery={isDelivery}
-      onOpenAccount={() => {
-        if (customer || (!isDelivery && isGuest && guestLoginEnabled)) {
-          navigateTo('/account');
-        } else {
-          setShowAuthModal(true);
-        }
-      }}
-      onOpenAuth={() => setShowAuthModal(true)}
-      onOpenMenu={() => navigateTo('/menu')}
-    />
-      )}
-
-    {/* ── MAIN CONTENT ── */}
-      {
-        isValidatingQr?(
-        <main className = "main-content" style = {{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '70vh', gap: '14px' }} >
-          <span className="spinner-primary" style={{ width: '32px', height: '32px', borderWidth: '3px' }} />
-          <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-muted, #64748b)' }}>
-            Validating table QR code...
-          </div>
-        </main>
-) : effectiveViewMode === 'qr_expired' ? (
-  <main className="main-content">
-    <QrExpiredView message={qrExpiredMessage} />
-  </main>
-) : isLandingView ? (
-  <main className="main-content-landing">
-    {/* State: Landing Page (Default on fresh QR scan / unauthenticated / Table Available) */}
-    <LandingView
-      landingImageUrl={landingImageUrl}
-      logoUrl={logoUrl}
-      isTakeaway={isTakeaway}
-      tableNameDisplay={tableNameDisplay}
-        onStartOrder = { async() => {
-              if (qrToken && !(await validateDynamicQrSession())) {
-                return;
-              }
-    if (customer || (isGuest && guestLoginEnabled)) {
+    try { sessionStorage.removeItem('smart_ordering_guest'); } catch { }
+    if (isDelivery) {
       navigateTo('/menu');
-              } else {
+    } else if (usesTakeawayPayment) {
       navigateTo('/login');
+    } else {
+      navigateTo('/');
+      checkActiveOrder();
+    }
+  };
+
+  // ── 8b. Sign-Up & Login Page Handlers (/signup & /login) ──
+  const handleRegisterSuccess = ({ phone, password }) => {
+    setAuthPrefill({ phone, password: isDelivery ? '' : password });
+    setAuthNotice(
+      isDelivery
+        ? 'Registration successful! Please enter your password to log in.'
+        : 'Registration successful! Please log in with your newly created credentials.'
+    );
+    navigateTo('/login');
+  };
+
+  const handleGoToLogin = () => {
+    setAuthNotice('');
+    navigateTo('/login');
+  };
+
+  const handleGoToSignUp = () => {
+    setAuthNotice('');
+    navigateTo('/signup');
+  };
+
+  const handleLoginSuccess = async (loggedInCustomer, authToken) => {
+    setCustomer(loggedInCustomer);
+    setToken(authToken);
+    setIsGuest(false);
+    if (loggedInCustomer?.address && !deliveryAddress.trim()) {
+      setDeliveryAddress(String(loggedInCustomer.address));
+    }
+    try {
+      localStorage.setItem('smart_ordering_customer', JSON.stringify(loggedInCustomer));
+      localStorage.setItem('smart_ordering_token', authToken);
+      sessionStorage.removeItem('smart_ordering_guest');
+    } catch { }
+
+    // Fetch and store latest Tax, Round Off and Payment Mode
+    await syncAppSettings();
+
+    if (isDelivery) {
+      setIsTakeaway(false);
+    } else if (tableId) {
+      setIsTakeaway(false);
+      try {
+        sessionStorage.setItem('smart_ordering_table_id', tableId);
+        sessionStorage.removeItem('smart_ordering_is_takeaway');
+      } catch { }
+    } else {
+      setIsTakeaway(true);
+      setTableInfo({ id: null, table_name: 'Takeaway', floor_name: 'Takeaway / Pickup' });
+      try {
+        sessionStorage.setItem('smart_ordering_is_takeaway', 'true');
+        sessionStorage.removeItem('smart_ordering_table_id');
+      } catch { }
+    }
+
+    setAuthNotice('');
+    if (!isDelivery && qrToken && tableId && !(await validateDynamicQrSession())) {
+      return;
+    }
+    navigateTo('/menu', { replace: true });
+  };
+
+  const handleGuestLogin = async () => {
+    if (isDelivery || !guestLoginEnabledRef.current) {
+      setShowAuthModal(true);
+      return;
+    }
+    setCustomer(null);
+    setToken('');
+    setIsGuest(true);
+    setShowAuthModal(false);
+    setAuthError('');
+    try {
+      localStorage.removeItem('smart_ordering_customer');
+      localStorage.removeItem('smart_ordering_token');
+      sessionStorage.setItem('smart_ordering_guest', 'true');
+    } catch { }
+
+    await syncAppSettings();
+
+    if (tableId) {
+      setIsTakeaway(false);
+      try {
+        sessionStorage.setItem('smart_ordering_table_id', tableId);
+        sessionStorage.removeItem('smart_ordering_is_takeaway');
+      } catch { }
+    } else {
+      setIsTakeaway(true);
+      setTableInfo({ id: null, table_name: 'Takeaway', floor_name: 'Takeaway / Pickup' });
+      try {
+        sessionStorage.setItem('smart_ordering_is_takeaway', 'true');
+        sessionStorage.removeItem('smart_ordering_table_id');
+      } catch { }
+    }
+
+    setAuthNotice('');
+    if (qrToken && tableId && !(await validateDynamicQrSession())) {
+      return;
+    }
+    navigateTo('/menu', { replace: true });
+  };
+
+  const tableNameDisplay = isDelivery
+    ? 'Food Delivery'
+    : (viewMode === 'signup' || viewMode === 'login' || isTakeaway)
+      ? 'Takeaway'
+      : (tableInfo?.table_name || (tableId ? `Table ${tableId}` : 'Table —'));
+
+  // Group products by category when "All" is selected
+  const groupedProducts = (() => {
+    if (selectedCategory !== 'all') {
+      return [{ category_id: selectedCategory, category_name: 'Selected Category', items: products }];
+    }
+
+    const map = new Map();
+    map.set('uncategorized', { category_id: null, category_name: 'General Menu', items: [] });
+
+    categories.forEach((cat) => {
+      map.set(cat.id, { category_id: cat.id, category_name: cat.name, items: [] });
+    });
+
+    products.forEach((p) => {
+      const catId = p.category_id;
+      if (catId && map.has(catId)) {
+        map.get(catId).items.push(p);
+      } else {
+        map.get('uncategorized').items.push(p);
+      }
+    });
+
+    return Array.from(map.values()).filter((group) => group.items.length > 0);
+  })();
+
+  const effectiveViewMode = (qrExpired || viewMode === 'qr_expired') ? 'qr_expired' : viewMode;
+  const isLandingView = !isValidatingQr && (effectiveViewMode === 'landing' || effectiveViewMode === 'table_available');
+  const isFullBleedView = isLandingView || effectiveViewMode === 'login';
+
+  return (
+    <div className={`app-container ${isLandingView ? 'app-container-landing' : ''} ${isFullBleedView ? 'app-container-fullbleed' : ''}`}>
+      {/* ── HEADER ── */}
+      {!isValidatingQr &&
+        effectiveViewMode !== 'landing' &&
+        effectiveViewMode !== 'table_available' &&
+        effectiveViewMode !== 'login' &&
+        effectiveViewMode !== 'qr_expired' && (
+          <Header
+            logoUrl={logoUrl}
+            config={headlineConfig}
+            tableId={tableId}
+            tableNameDisplay={tableNameDisplay}
+            customer={customer}
+            isGuest={!isDelivery && isGuest && !customer}
+            isTakeaway={isTakeaway || effectiveViewMode === 'signup'}
+            isDelivery={isDelivery}
+            onOpenAccount={() => {
+              if (customer || (!isDelivery && isGuest && guestLoginEnabled)) {
+                navigateTo('/account');
+              } else {
+                setShowAuthModal(true);
+              }
+            }}
+            onOpenAuth={() => setShowAuthModal(true)}
+            onOpenMenu={() => navigateTo('/menu')}
+          />
+        )}
+
+      {/* ── MAIN CONTENT ── */}
+      {
+        isValidatingQr ? (
+          <main className="main-content" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '70vh', gap: '14px' }} >
+            <span className="spinner-primary" style={{ width: '32px', height: '32px', borderWidth: '3px' }} />
+            <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-muted, #64748b)' }}>
+              Validating table QR code...
+            </div>
+          </main>
+        ) : effectiveViewMode === 'qr_expired' ? (
+          <main className="main-content">
+            <QrExpiredView message={qrExpiredMessage} />
+          </main>
+        ) : isLandingView ? (
+          <main className="main-content-landing">
+            {/* State: Landing Page (Default on fresh QR scan / unauthenticated / Table Available) */}
+            <LandingView
+              landingImageUrl={landingImageUrl}
+              logoUrl={logoUrl}
+              isTakeaway={isTakeaway}
+              tableNameDisplay={tableNameDisplay}
+              onStartOrder={async () => {
+                if (qrToken && !(await validateDynamicQrSession())) {
+                  return;
+                }
+                if (customer || (isGuest && guestLoginEnabled)) {
+                  navigateTo('/menu');
+                } else {
+                  navigateTo('/login');
+                }
+              }}
+            />
+          </main>
+        ) : effectiveViewMode === 'login' ? (
+          <main className="main-content-fullbleed">
+            {/* State: Login Page (/?login) */}
+            <LoginView
+              landingImageUrl={landingImageUrl}
+              logoUrl={logoUrl}
+              isTakeaway={isTakeaway}
+              isDelivery={isDelivery}
+              tableNameDisplay={tableNameDisplay}
+              registerWithPassword={isDelivery || settings.register_with_password}
+              guestLoginEnabled={guestLoginEnabled}
+              initialPhone={authPrefill.phone}
+              initialPassword={authPrefill.password}
+              registrationNotice={authNotice}
+              businessId={businessId}
+              locationId={locationId}
+              onLoginSuccess={handleLoginSuccess}
+              onGuestLogin={handleGuestLogin}
+              onGoToSignUp={handleGoToSignUp}
+              onBackToLanding={() => navigateTo(isDelivery ? '/menu' : '/')}
+            />
+          </main>
+        ) : (
+          <main className={`main-content ${(viewMode === 'menu' || viewMode === 'menu_continue') ? 'menu-main-content' : ''}`}>
+            {/* State: Sign-Up Page (/?signup) */}
+            {viewMode === 'signup' && (
+              <SignUpView
+                businessId={businessId}
+                locationId={locationId}
+                registerWithPassword={isDelivery || settings.register_with_password}
+                isDelivery={isDelivery}
+                onRegisterSuccess={handleRegisterSuccess}
+                onGoToLogin={handleGoToLogin}
+              />
+            )}
+
+            {/* State 0: No Table Specified / Base QR Scan Only Screen */}
+            {viewMode === 'no_table' && !isTakeaway && !isDelivery && <NoTableScanView />}
+
+            {/* State 0b: Table is Reserved */}
+            {viewMode === 'table_reserved' && !isTakeaway && !isDelivery && !activeOrder && (
+              <TableReservedView tableNameDisplay={tableNameDisplay} />
+            )}
+
+            {/* State 0c: Table is Paid (Red — awaiting staff Close Table) */}
+            {viewMode === 'table_paid' && !isTakeaway && !isDelivery && !activeOrder && (
+              <TableReservedView tableNameDisplay={tableNameDisplay} variant="paid" />
+            )}
+
+            {/* State 1: Table Occupied */}
+            {viewMode === 'table_occupied' && !isTakeaway && !isDelivery && !customer && (
+              <TableOccupiedView
+                tableNameDisplay={tableNameDisplay}
+                onOpenLogin={() => setShowAuthModal(true)}
+              />
+            )}
+
+            {/* State 2: Current Order */}
+            {viewMode === 'current_order' && !isTakeaway && !isDelivery && activeOrder && (
+              <CurrentOrderView
+                tableNameDisplay={tableNameDisplay}
+                activeOrder={activeOrder}
+                onContinueOrdering={() => navigateTo('/menu')}
+              />
+            )}
+
+            {/* State 4: Product Menu (20 per load & Search) */}
+            {(viewMode === 'menu' || viewMode === 'menu_continue') && (
+              <MenuOrderingView
+                key={`menu-page-${viewMode}`}
+                activeOrder={isDelivery ? null : activeOrder}
+                config={headlineConfig}
+                banners={activeBanners}
+                categories={categories}
+                selectedCategory={selectedCategory}
+                onSelectCategory={setSelectedCategory}
+                groupedProducts={groupedProducts}
+                isLoadingProducts={isLoadingProducts}
+                isLoadingMore={isLoadingMore}
+                hasMore={hasMore}
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                searchResults={searchResults}
+                isSearching={isSearching}
+                getProductCartQty={getProductCartQty}
+                onAddToCart={handleAddToCart}
+                onUpdateCartQty={handleUpdateCartQty}
+                onOpenModifierModal={handleGuardedModifierModal}
+                onOpenComboModal={handleGuardedComboModal}
+                onOpenVariationModal={handleGuardedVariationModal}
+                onViewActiveOrder={() => navigateTo('/order')}
+                cartCount={cartItemCount}
+                cartTotal={cartGrandTotal}
+                onViewCart={() => navigateTo('/cart')}
+                observerTargetRef={observerTarget}
+                menuError={menuError}
+                onRetryMenu={handleRetryMenu}
+              />
+            )}
+
+            {/* State 4b: Dedicated Cart Page (Section 6.6) */}
+            {viewMode === 'cart' && (
+              <CartView
+                key="cart-page-view"
+                businessId={businessId}
+                locationId={locationId}
+                isTakeaway={isTakeaway}
+                isDelivery={isDelivery}
+                isStaticQr={isStaticQr}
+                deliveryFee={deliveryFee}
+                deliveryAddress={deliveryAddress}
+                onDeliveryAddressChange={setDeliveryAddress}
+                useTakeawayPaymentFlow={usesTakeawayPayment}
+                tableNameDisplay={tableNameDisplay}
+                activeOrder={isDelivery ? null : (isTakeaway ? null : activeOrder)}
+                customer={customer}
+                isGuest={!isDelivery && isGuest && !customer}
+                guestLoginEnabled={guestLoginEnabled}
+                cart={cart}
+                cartSubtotal={cartSubtotal}
+                cartTaxAmt={cartTaxAmt}
+                cartTaxBreakdown={cartTaxBreakdown}
+                cartOriginalAmt={cartOriginalAmt}
+                cartRoundOffAmt={cartRoundOffAmt}
+                cartRoundOffType={cartRoundOffType}
+                hasRoundOff={hasRoundOff}
+                cartPayableAmt={cartPayableAmt}
+                cartGrandTotal={cartGrandTotal}
+                taxGroupName={cartTaxGroupName}
+                taxPercentage={cartEffectiveTaxPercentage}
+                productBasedTaxEnabled={productBasedTaxEnabled}
+                hasProductWiseTax={cartHasProductWiseTax}
+                availableTaxes={availableTaxes}
+                availableTaxGroups={availableTaxGroups}
+                paymentMethods={paymentMethods}
+                selectedPaymentMethod={selectedPaymentMethod}
+                onSelectPaymentMethod={setSelectedPaymentMethod}
+                onUpdateCartQty={handleUpdateCartQty}
+                onPlaceOrder={handlePlaceOrder}
+                isPlacingOrder={isPlacingOrder}
+                orderError={orderError}
+                isLoadingConfig={isLoadingCartConfig}
+                configError={cartConfigError}
+                onRetryConfig={loadCartConfig}
+                onBackToMenu={() => navigateTo('/menu')}
+                recommendedProducts={recommendedProducts}
+                recommendedProductsEnabled={recommendedProductsEnabled}
+                onAddToCart={handleAddToCart}
+                onOpenModifierModal={handleGuardedModifierModal}
+                onOpenComboModal={handleGuardedComboModal}
+                onOpenVariationModal={handleGuardedVariationModal}
+              />
+            )}
+
+            {/* State 5: Customer Account & Sign Out View */}
+            {viewMode === 'account' && (
+              <AccountView
+                key="account-page-view"
+                customer={customer}
+                isGuest={!isDelivery && isGuest && !customer}
+                token={token}
+                tableNameDisplay={tableNameDisplay}
+                tableId={tableId}
+                businessId={businessId}
+                locationId={locationId}
+                isTakeaway={isTakeaway || isDelivery}
+                locationMapEnabled={Boolean(settings?.module_location_map)}
+                onLogout={handleLogout}
+                onOpenAuth={() => setShowAuthModal(true)}
+                onUpdateCustomer={(updated) => {
+                  setCustomer(updated);
+                  localStorage.setItem('smart_ordering_customer', JSON.stringify(updated));
+                  if (updated?.address) {
+                    setDeliveryAddress(String(updated.address));
+                  }
+                }}
+                onBackToMenu={() => navigateTo('/menu')}
+              />
+            )}
+
+            {/* State 5b: Customer Order / Delivery History View */}
+            {viewMode === 'orders' && (
+              isDelivery ? (
+                <DeliveryHistoryView
+                  key="delivery-history-view"
+                  customer={customer}
+                  token={token}
+                  businessId={businessId}
+                  locationId={locationId}
+                  onOpenAuth={() => setShowAuthModal(true)}
+                  onBackToMenu={() => navigateTo('/menu')}
+                />
+              ) : (
+                <OrdersView
+                  key="orders-page-view"
+                  customer={customer}
+                  isGuest={isGuest && !customer}
+                  token={token}
+                  businessId={businessId}
+                  locationId={locationId}
+                  tableNameDisplay={tableNameDisplay}
+                  onOpenAuth={() => setShowAuthModal(true)}
+                  onBackToMenu={() => navigateTo('/menu')}
+                  onViewActiveOrder={(ord) => {
+                    if (!isDelivery && !isTakeaway && activeOrder && activeOrder.id === ord.id) {
+                      navigateTo('/order');
+                    } else {
+                      navigateTo('/menu');
+                    }
+                  }}
+                />
+              )
+            )}
+
+            {/* State 6: Takeaway / Static QR Paid Order Success View */}
+            {viewMode === 'takeaway_success' && completedTakeawayOrder && (
+              <TakeawayOrderSuccessView
+                order={completedTakeawayOrder}
+                isTakeaway={isTakeaway}
+                isTablePaidBlocked={isStaticQr && tableInfo?.status === 'Completed'}
+                onStartNewOrder={() => {
+                  setCompletedTakeawayOrder(null);
+                  try {
+                    sessionStorage.removeItem(`smart_ordering_takeaway_order_${scopedSuffix}`);
+                  } catch { }
+                  setCart([]);
+                  navigateTo('/menu');
+                }}
+              />
+            )}
+          </main>
+        )}
+
+      {/* ── FIXED BOTTOM NAVIGATION (Menu | Cart | History/Orders | Account) ── */}
+      {!isValidatingQr &&
+        !qrExpired &&
+        (tableId || isTakeaway || isDelivery) &&
+        effectiveViewMode !== 'landing' &&
+        effectiveViewMode !== 'table_available' &&
+        effectiveViewMode !== 'no_table' &&
+        effectiveViewMode !== 'table_reserved' &&
+        effectiveViewMode !== 'table_paid' &&
+        effectiveViewMode !== 'qr_expired' &&
+        effectiveViewMode !== 'signup' &&
+        effectiveViewMode !== 'login' && (
+          <BottomNav
+            currentView={viewMode}
+            cartItemCount={cartItemCount}
+            hasActiveOrder={!isDelivery && !isTakeaway && !!activeOrder}
+            isDelivery={isDelivery}
+            onNavigateMenu={() => {
+              navigateTo('/menu');
+            }}
+            onNavigateCart={() => {
+              if (cart.length > 0) {
+                navigateTo('/cart');
+              } else if (!isDelivery && !isTakeaway && activeOrder) {
+                navigateTo('/order');
+              } else {
+                navigateTo('/cart');
+              }
+            }}
+            onNavigateOrders={() => {
+              navigateTo('/orders');
+            }}
+            onNavigateAccount={() => {
+              if (customer || (!isDelivery && isGuest && guestLoginEnabled)) {
+                navigateTo('/account');
+              } else {
+                setShowAuthModal(true);
               }
             }}
           />
-  </main>
-): effectiveViewMode === 'login' ? (
-  <main className="main-content-fullbleed">
-    {/* State: Login Page (/?login) */}
-    <LoginView
-      landingImageUrl={landingImageUrl}
-      logoUrl={logoUrl}
-      isTakeaway={isTakeaway}
-      isDelivery={isDelivery}
-      tableNameDisplay={tableNameDisplay}
-      registerWithPassword={isDelivery || settings.register_with_password}
-      guestLoginEnabled={guestLoginEnabled}
-      initialPhone={authPrefill.phone}
-      initialPassword={authPrefill.password}
-      registrationNotice={authNotice}
-      businessId={businessId}
-      locationId={locationId}
-      onLoginSuccess={handleLoginSuccess}
-      onGuestLogin={handleGuestLogin}
-      onGoToSignUp={handleGoToSignUp}
-      onBackToLanding={() => navigateTo(isDelivery ? '/menu' : '/')}
-    />
-  </main>
-) : (
-  <main className={`main-content ${(viewMode === 'menu' || viewMode === 'menu_continue') ? 'menu-main-content' : ''}`}>
-    {/* State: Sign-Up Page (/?signup) */}
-    {viewMode === 'signup' && (
-      <SignUpView
-        businessId={businessId}
-        locationId={locationId}
-        registerWithPassword={isDelivery || settings.register_with_password}
-        isDelivery={isDelivery}
-        onRegisterSuccess={handleRegisterSuccess}
-        onGoToLogin={handleGoToLogin}
-      />
-    )}
+        )
+      }
 
-    {/* State 0: No Table Specified / Base QR Scan Only Screen */}
-    {viewMode === 'no_table' && !isTakeaway && !isDelivery && <NoTableScanView />}
+      {/* ── MODALS ── */}
+      {
+        modifierModalItem && (
+          <ModifierModal
+            product={modifierModalItem}
+            onClose={() => setModifierModalItem(null)}
+            onAddCustomized={handleAddToCart}
+          />
+        )
+      }
 
-    {/* State 0b: Table is Reserved */}
-    {viewMode === 'table_reserved' && !isTakeaway && !isDelivery && !activeOrder && (
-      <TableReservedView tableNameDisplay={tableNameDisplay} />
-    )}
+      {
+        comboModalItem && (
+          <ComboModal
+            product={comboModalItem}
+            onClose={() => setComboModalItem(null)}
+            onAddCombo={handleAddToCart}
+          />
+        )
+      }
 
-    {/* State 0c: Table is Paid (Red — awaiting staff Close Table) */}
-    {viewMode === 'table_paid' && !isTakeaway && !isDelivery && !activeOrder && (
-      <TableReservedView tableNameDisplay={tableNameDisplay} variant="paid" />
-    )}
+      {
+        variationModalItem && (
+          <VariationModal
+            product={variationModalItem}
+            onClose={() => setVariationModalItem(null)}
+            onSelectVariation={(prod, selectedVar) => {
+              setVariationModalItem(null);
+              const hasModSets =
+                Array.isArray(prod.modifier_sets) && prod.modifier_sets.length > 0;
+              const hasLegacyMods =
+                prod.product_type === 'modifier' &&
+                Array.isArray(prod.modifiers) &&
+                prod.modifiers.length > 0;
+              if (hasModSets || hasLegacyMods) {
+                setModifierModalItem({
+                  ...prod,
+                  price: selectedVar.price,
+                  _selectedVariation: selectedVar,
+                });
+              } else {
+                handleAddToCart(prod, { selectedVariation: selectedVar });
+              }
+            }}
+          />
+        )
+      }
 
-    {/* State 1: Table Occupied */}
-    {viewMode === 'table_occupied' && !isTakeaway && !isDelivery && !customer && (
-      <TableOccupiedView
-        tableNameDisplay={tableNameDisplay}
-        onOpenLogin={() => setShowAuthModal(true)}
-      />
-    )}
-
-    {/* State 2: Current Order */}
-    {viewMode === 'current_order' && !isTakeaway && !isDelivery && activeOrder && (
-      <CurrentOrderView
-        tableNameDisplay={tableNameDisplay}
-        activeOrder={activeOrder}
-        onContinueOrdering={() => navigateTo('/menu')}
-      />
-    )}
-
-    {/* State 4: Product Menu (20 per load & Search) */}
-    {(viewMode === 'menu' || viewMode === 'menu_continue') && (
-      <MenuOrderingView
-        key={`menu-page-${viewMode}`}
-        activeOrder={isDelivery ? null : activeOrder}
-        config={headlineConfig}
-        banners={activeBanners}
-        categories={categories}
-        selectedCategory={selectedCategory}
-        onSelectCategory={setSelectedCategory}
-        groupedProducts={groupedProducts}
-        isLoadingProducts={isLoadingProducts}
-        isLoadingMore={isLoadingMore}
-        hasMore={hasMore}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchResults={searchResults}
-        isSearching={isSearching}
-        getProductCartQty={getProductCartQty}
-        onAddToCart={handleAddToCart}
-        onUpdateCartQty={handleUpdateCartQty}
-        onOpenModifierModal={handleGuardedModifierModal}
-        onOpenComboModal={handleGuardedComboModal}
-        onOpenVariationModal={handleGuardedVariationModal}
-        onViewActiveOrder={() => navigateTo('/order')}
-        cartCount={cartItemCount}
-        cartTotal={cartGrandTotal}
-        onViewCart={() => navigateTo('/cart')}
-        observerTargetRef={observerTarget}
-        menuError={menuError}
-        onRetryMenu={handleRetryMenu}
-      />
-    )}
-
-    {/* State 4b: Dedicated Cart Page (Section 6.6) */}
-    {viewMode === 'cart' && (
-      <CartView
-        key="cart-page-view"
-        businessId={businessId}
-        locationId={locationId}
-        isTakeaway={isTakeaway}
-        isDelivery={isDelivery}
-        isStaticQr={isStaticQr}
-        deliveryFee={deliveryFee}
-        deliveryAddress={deliveryAddress}
-        onDeliveryAddressChange={setDeliveryAddress}
-        useTakeawayPaymentFlow={usesTakeawayPayment}
-        tableNameDisplay={tableNameDisplay}
-        activeOrder={isDelivery ? null : (isTakeaway ? null : activeOrder)}
-        customer={customer}
-        isGuest={!isDelivery && isGuest && !customer}
-        guestLoginEnabled={guestLoginEnabled}
-        cart={cart}
-        cartSubtotal={cartSubtotal}
-        cartTaxAmt={cartTaxAmt}
-        cartTaxBreakdown={cartTaxBreakdown}
-        cartOriginalAmt={cartOriginalAmt}
-        cartRoundOffAmt={cartRoundOffAmt}
-        cartRoundOffType={cartRoundOffType}
-        hasRoundOff={hasRoundOff}
-        cartPayableAmt={cartPayableAmt}
-        cartGrandTotal={cartGrandTotal}
-        taxGroupName={cartTaxGroupName}
-        taxPercentage={cartEffectiveTaxPercentage}
-        productBasedTaxEnabled={productBasedTaxEnabled}
-        hasProductWiseTax={cartHasProductWiseTax}
-        availableTaxes={availableTaxes}
-        availableTaxGroups={availableTaxGroups}
-        paymentMethods={paymentMethods}
-        selectedPaymentMethod={selectedPaymentMethod}
-        onSelectPaymentMethod={setSelectedPaymentMethod}
-        onUpdateCartQty={handleUpdateCartQty}
-        onPlaceOrder={handlePlaceOrder}
-        isPlacingOrder={isPlacingOrder}
-        orderError={orderError}
-        isLoadingConfig={isLoadingCartConfig}
-        configError={cartConfigError}
-        onRetryConfig={loadCartConfig}
-        onBackToMenu={() => navigateTo('/menu')}
-        recommendedProducts={recommendedProducts}
-        recommendedProductsEnabled={recommendedProductsEnabled}
-        onAddToCart={handleAddToCart}
-        onOpenModifierModal={handleGuardedModifierModal}
-        onOpenComboModal={handleGuardedComboModal}
-        onOpenVariationModal={handleGuardedVariationModal}
-      />
-    )}
-
-    {/* State 5: Customer Account & Sign Out View */}
-    {viewMode === 'account' && (
-      <AccountView
-        key="account-page-view"
-        customer={customer}
-        isGuest={!isDelivery && isGuest && !customer}
-        token={token}
-        tableNameDisplay={tableNameDisplay}
-        tableId={tableId}
-        businessId={businessId}
-        locationId={locationId}
-        isTakeaway={isTakeaway || isDelivery}
-        locationMapEnabled={Boolean(settings?.module_location_map)}
-        onLogout={handleLogout}
-        onOpenAuth={() => setShowAuthModal(true)}
-        onUpdateCustomer={(updated) => {
-          setCustomer(updated);
-          localStorage.setItem('smart_ordering_customer', JSON.stringify(updated));
-          if (updated?.address) {
-            setDeliveryAddress(String(updated.address));
-          }
-        }}
-        onBackToMenu={() => navigateTo('/menu')}
-      />
-    )}
-
-    {/* State 5b: Customer Order / Delivery History View */}
-    {viewMode === 'orders' && (
-      isDelivery ? (
-        <DeliveryHistoryView
-          key="delivery-history-view"
-          customer={customer}
-          token={token}
-          businessId={businessId}
-          locationId={locationId}
-          onOpenAuth={() => setShowAuthModal(true)}
-          onBackToMenu={() => navigateTo('/menu')}
-        />
-      ) : (
-        <OrdersView
-          key="orders-page-view"
-          customer={customer}
-          isGuest={isGuest && !customer}
-          token={token}
-          businessId={businessId}
-          locationId={locationId}
-          tableNameDisplay={tableNameDisplay}
-          onOpenAuth={() => setShowAuthModal(true)}
-          onBackToMenu={() => navigateTo('/menu')}
-          onViewActiveOrder={(ord) => {
-            if (!isDelivery && !isTakeaway && activeOrder && activeOrder.id === ord.id) {
-              navigateTo('/order');
-            } else {
-              navigateTo('/menu');
-            }
-          }}
-        />
-      )
-    )}
-
-    {/* State 6: Takeaway / Static QR Paid Order Success View */}
-    {viewMode === 'takeaway_success' && completedTakeawayOrder && (
-      <TakeawayOrderSuccessView
-        order={completedTakeawayOrder}
-        isTakeaway={isTakeaway}
-        isTablePaidBlocked={isStaticQr && tableInfo?.status === 'Completed'}
-        onStartNewOrder={() => {
-          setCompletedTakeawayOrder(null);
-          try {
-            sessionStorage.removeItem(`smart_ordering_takeaway_order_${scopedSuffix}`);
-          } catch { }
-          setCart([]);
-          navigateTo('/menu');
-        }}
-      />
-    )}
-  </main>
-)}
-
-{/* ── FIXED BOTTOM NAVIGATION (Menu | Cart | History/Orders | Account) ── */ }
-    {!isValidatingQr &&
-      !qrExpired &&
-      (tableId || isTakeaway || isDelivery) &&
-      effectiveViewMode !== 'landing' &&
-      effectiveViewMode !== 'table_available' &&
-      effectiveViewMode !== 'no_table' &&
-      effectiveViewMode !== 'table_reserved' &&
-      effectiveViewMode !== 'table_paid' &&
-      effectiveViewMode !== 'qr_expired' &&
-      effectiveViewMode !== 'signup' &&
-      effectiveViewMode !== 'login' && (
-        <BottomNav
-          currentView={viewMode}
-          cartItemCount={cartItemCount}
-          hasActiveOrder={!isDelivery && !isTakeaway && !!activeOrder}
-          isDelivery={isDelivery}
-          onNavigateMenu={() => {
-            navigateTo('/menu');
-          }}
-          onNavigateCart={() => {
-            if (cart.length > 0) {
-              navigateTo('/cart');
-            } else if (!isDelivery && !isTakeaway && activeOrder) {
-              navigateTo('/order');
-            } else {
-              navigateTo('/cart');
-            }
-          }}
-          onNavigateOrders={() => {
-            navigateTo('/orders');
-          }}
-          onNavigateAccount={() => {
-            if (customer || (!isDelivery && isGuest && guestLoginEnabled)) {
-              navigateTo('/account');
-            } else {
-              setShowAuthModal(true);
-            }
-          }}
-        />
-      )
-}
-
-{/* ── MODALS ── */ }
-{
-  modifierModalItem && (
-    <ModifierModal
-      product={modifierModalItem}
-      onClose={() => setModifierModalItem(null)}
-      onAddCustomized={handleAddToCart}
-    />
-  )
-}
-
-{
-  comboModalItem && (
-    <ComboModal
-      product={comboModalItem}
-      onClose={() => setComboModalItem(null)}
-      onAddCombo={handleAddToCart}
-    />
-  )
-}
-
-{
-  variationModalItem && (
-    <VariationModal
-      product={variationModalItem}
-      onClose={() => setVariationModalItem(null)}
-      onSelectVariation={(prod, selectedVar) => {
-        setVariationModalItem(null);
-        const hasModSets =
-          Array.isArray(prod.modifier_sets) && prod.modifier_sets.length > 0;
-        const hasLegacyMods =
-          prod.product_type === 'modifier' &&
-          Array.isArray(prod.modifiers) &&
-          prod.modifiers.length > 0;
-        if (hasModSets || hasLegacyMods) {
-          setModifierModalItem({
-            ...prod,
-            price: selectedVar.price,
-            _selectedVariation: selectedVar,
-          });
-        } else {
-          handleAddToCart(prod, { selectedVariation: selectedVar });
-        }
-      }}
-    />
-  )
-}
-
-{
-  showAuthModal && (
-    <AuthModal
-      tableNameDisplay={tableNameDisplay}
-      registerWithPassword={isDelivery || settings.register_with_password}
-      guestLoginEnabled={guestLoginEnabled}
-      isDelivery={isDelivery}
-      isGuest={!isDelivery && isGuest && !customer}
-      onAuthSubmit={handleAuthSubmit}
-      onGuestLogin={handleGuestLogin}
-      authLoading={authLoading}
-      authError={authError}
-      authSuccess={authSuccess}
-      initialTab="login"
-      onClose={() => setShowAuthModal(false)}
-    />
-  )
-}
+      {
+        showAuthModal && (
+          <AuthModal
+            tableNameDisplay={tableNameDisplay}
+            registerWithPassword={isDelivery || settings.register_with_password}
+            guestLoginEnabled={guestLoginEnabled}
+            isDelivery={isDelivery}
+            isGuest={!isDelivery && isGuest && !customer}
+            onAuthSubmit={handleAuthSubmit}
+            onGuestLogin={handleGuestLogin}
+            authLoading={authLoading}
+            authError={authError}
+            authSuccess={authSuccess}
+            initialTab="login"
+            onClose={() => setShowAuthModal(false)}
+          />
+        )
+      }
     </div >
   );
 }

@@ -24,7 +24,7 @@ export default function CartDrawer({
   hasRoundOff = false,
   cartPayableAmt = 0,
   cartGrandTotal = 0,
-  taxPercentage = 5,
+  taxPercentage = 0,
   taxGroupName = null,
   cartTaxBreakdown = [],
   productBasedTaxEnabled = false,

@@ -222,7 +222,7 @@ export default function TakeawayOrderSuccessView({
             ))
           ) : (
             <div className="order-total-row">
-              <span>Tax ({order.tax_percentage || 5}%)</span>
+              <span>Tax ({order.tax_percentage ?? 0}%)</span>
               <span>₹{taxAmount}</span>
             </div>
           )}

@@ -98,7 +98,7 @@ export default function CurrentOrderView({
             ))
           ) : (
             <div className="order-total-row">
-              <span>Tax ({activeOrder.tax_percentage || 5}%)</span>
+              <span>Tax ({activeOrder.tax_percentage ?? 0}%)</span>
               <span>₹{parseFloat(activeOrder.tax_amount || 0).toFixed(2)}</span>
             </div>
           )}

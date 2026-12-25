@@ -190,7 +190,7 @@ export function formatProductItemTaxLabel(item, availableTaxes = [], availableTa
 export function calculateCartTotals(
   cart = [],
   {
-    taxPercentage = 5.0,
+    taxPercentage = 0.0,
     activeTaxGroup = null,
     roundOff = {},
     productBasedTaxEnabled = false,
