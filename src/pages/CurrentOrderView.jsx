@@ -9,6 +9,9 @@ export default function CurrentOrderView({
 }) {
   if (!activeOrder) return null;
 
+  const isPendingPayAtCounter =
+    activeOrder.order_status === 'Pending' &&
+    /^pay[\s_]+at[\s_]+counter$/i.test(String(activeOrder.payment_method || '').trim());
   const isKitchenIn = activeOrder.order_status === 'KitchenIn' || activeOrder.order_status === 'Processing';
   const isCompleted = activeOrder.order_status === 'Completed';
 
@@ -18,7 +21,7 @@ export default function CurrentOrderView({
         <div className="current-order-header">
           <div>
             <div style={{ fontSize: '12px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.6px' }}>
-              {tableNameDisplay} · Live Dining
+              {tableNameDisplay} · {isPendingPayAtCounter ? 'Pay at Counter' : 'Live Dining'}
             </div>
             <h1 className="current-order-title">Current Order</h1>
           </div>
@@ -27,9 +30,9 @@ export default function CurrentOrderView({
 
         {/* Live Order Timeline */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f8fafc', border: '1px solid var(--border)', borderRadius: '10px', padding: '8px 12px', margin: '8px 0 12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#065f46' }}>
-            <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#10b981' }}></span>
-            <span>Order Sent</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: isPendingPayAtCounter ? '#b45309' : '#065f46' }}>
+            <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: isPendingPayAtCounter ? '#f59e0b' : '#10b981' }}></span>
+            <span>{isPendingPayAtCounter ? 'Added to Table' : 'Order Sent'}</span>
           </div>
           <span style={{ color: 'var(--border)', fontSize: '13px' }}>➔</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: isKitchenIn ? '#b45309' : 'var(--text-muted)' }}>
@@ -122,9 +125,22 @@ export default function CurrentOrderView({
         {/* Status Indicator */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '12px' }}>
           <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--text-muted)' }}>Status:</span>
-          <span className="status-badge-lg processing compact">
+          <span
+            className="status-badge-lg processing compact"
+            style={
+              isPendingPayAtCounter
+                ? { background: '#fffbeb', color: '#b45309', border: '1px solid #fde68a' }
+                : undefined
+            }
+          >
             <span className="spinner-primary" style={{ width: '12px', height: '12px', borderWidth: '2px' }}></span>
-            <span>{activeOrder.order_status === 'KitchenIn' ? 'Processing' : activeOrder.order_status}</span>
+            <span>
+              {isPendingPayAtCounter
+                ? 'Pending · Pay at Counter'
+                : activeOrder.order_status === 'KitchenIn'
+                  ? 'Processing'
+                  : activeOrder.order_status}
+            </span>
           </span>
         </div>
 

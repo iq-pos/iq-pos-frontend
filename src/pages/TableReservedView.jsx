@@ -1,14 +1,15 @@
 import React from 'react';
 
-export default function TableReservedView({ tableNameDisplay }) {
+export default function TableReservedView({ tableNameDisplay, variant = 'reserved' }) {
+  const isPaid = variant === 'paid';
   return (
     <div className="table-status-hero-card animate-fade-in" style={{ maxWidth: '440px', margin: '32px auto 24px' }}>
       <div
         className="table-status-icon-lg"
         style={{
-          background: '#eff6ff',
-          color: '#2563eb',
-          borderColor: '#bfdbfe',
+          background: isPaid ? '#fef2f2' : '#eff6ff',
+          color: isPaid ? '#dc2626' : '#2563eb',
+          borderColor: isPaid ? '#fecaca' : '#bfdbfe',
           borderWidth: '2px',
           borderStyle: 'solid',
           display: 'grid',
@@ -16,7 +17,7 @@ export default function TableReservedView({ tableNameDisplay }) {
           fontSize: '32px',
         }}
       >
-        🔒
+        {isPaid ? '✓' : '🔒'}
       </div>
 
       <div
@@ -26,9 +27,9 @@ export default function TableReservedView({ tableNameDisplay }) {
           gap: '6px',
           padding: '4px 12px',
           borderRadius: '999px',
-          background: '#eff6ff',
-          color: '#1d4ed8',
-          border: '1px solid #bfdbfe',
+          background: isPaid ? '#fee2e2' : '#eff6ff',
+          color: isPaid ? '#b91c1c' : '#1d4ed8',
+          border: `1px solid ${isPaid ? '#fca5a5' : '#bfdbfe'}`,
           fontSize: '12px',
           fontWeight: '700',
           marginTop: '16px',
@@ -36,18 +37,30 @@ export default function TableReservedView({ tableNameDisplay }) {
           letterSpacing: '0.5px',
         }}
       >
-        <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#2563eb' }}></span>
-        Reserved Table
+        <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: isPaid ? '#ef4444' : '#2563eb' }}></span>
+        {isPaid ? 'Paid' : 'Reserved Table'}
       </div>
 
       <h2 className="table-status-title-lg" style={{ fontSize: '22px', marginTop: '12px' }}>
-        {tableNameDisplay} is currently Reserved.
+        {isPaid
+          ? `${tableNameDisplay} — Paid`
+          : `${tableNameDisplay} is currently Reserved.`}
       </h2>
 
       <p className="table-status-desc-lg" style={{ fontSize: '14px', color: '#6b7280', marginTop: '8px', lineHeight: '1.5' }}>
-        This table is reserved. Self-ordering is currently disabled for this table.
-        <br />
-        Please contact our restaurant staff for seating or assistance.
+        {isPaid ? (
+          <>
+            The previous order at this table has been paid and is awaiting cleaning.
+            <br />
+            New orders are temporarily disabled until staff reset this table.
+          </>
+        ) : (
+          <>
+            This table is reserved. Self-ordering is currently disabled for this table.
+            <br />
+            Please contact our restaurant staff for seating or assistance.
+          </>
+        )}
       </p>
 
       <div
@@ -65,8 +78,12 @@ export default function TableReservedView({ tableNameDisplay }) {
           gap: '8px',
         }}
       >
-        <span>ℹ️</span>
-        <span>Orders for reserved tables are placed by restaurant staff.</span>
+        <span>{isPaid ? '🧼' : 'ℹ️'}</span>
+        <span>
+          {isPaid
+            ? 'Please ask restaurant staff to close and clear this table to start a new order.'
+            : 'Orders for reserved tables are placed by restaurant staff.'}
+        </span>
       </div>
     </div>
   );

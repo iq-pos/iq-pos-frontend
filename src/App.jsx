@@ -548,7 +548,7 @@ function SmartOrderingApp() {
       targetView = 'landing';
     } else if (cleanPath === '/menu' || cleanPath === 'menu') {
       cleanPath = '/menu';
-      targetView = (!usesTakeawayPayment && activeOrder) ? 'menu_continue' : 'menu';
+      targetView = (!isDelivery && !isTakeaway && activeOrder) ? 'menu_continue' : 'menu';
     } else if (cleanPath === '/cart' || cleanPath === 'cart') {
       cleanPath = '/cart';
       targetView = 'cart';
@@ -612,7 +612,7 @@ function SmartOrderingApp() {
         }
       }
     } catch { }
-  }, [isDelivery, usesTakeawayPayment, activeOrder, businessId, locationId]);
+  }, [isDelivery, isTakeaway, activeOrder, businessId, locationId]);
 
   // Scroll to top immediately on any route / viewMode transition
   useEffect(() => {
@@ -640,7 +640,7 @@ function SmartOrderingApp() {
       const params = new URLSearchParams(window.location.search);
 
       if (pathname === '/menu') {
-        setViewMode((!usesTakeawayPayment && activeOrder) ? 'menu_continue' : 'menu');
+        setViewMode((!isDelivery && !isTakeaway && activeOrder) ? 'menu_continue' : 'menu');
       } else if (pathname === '/cart') {
         setViewMode('cart');
       } else if (pathname === '/account') {
@@ -675,7 +675,7 @@ function SmartOrderingApp() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [isDelivery, usesTakeawayPayment, activeOrder, businessId, locationId]);
+  }, [isDelivery, isTakeaway, activeOrder, businessId, locationId]);
 
   // ── 4. Categories & Products (20 per request) ──────────
   const [categories, setCategories] = useState([]);
@@ -1119,6 +1119,9 @@ function SmartOrderingApp() {
           }
           if (data.table.status === 'Reserved' && viewModeRef.current !== 'landing' && viewModeRef.current !== 'menu' && viewModeRef.current !== 'qr_expired') {
             setViewMode('table_reserved');
+          } else if (isStaticQr && data.table.status === 'Completed' && viewModeRef.current !== 'takeaway_success' && viewModeRef.current !== 'qr_expired') {
+            setActiveOrder(null);
+            setViewMode('table_paid');
           }
         } else if (
           data.status === 403 ||
@@ -1139,11 +1142,11 @@ function SmartOrderingApp() {
       }
     }
     loadTable();
-  }, [tableId, businessId, locationId, isTakeaway]);
+  }, [tableId, businessId, locationId, isTakeaway, isDelivery, isStaticQr]);
 
-  // Active Table Order Check
+  // Active Table Order Check (runs for Dynamic QR and Static QR; skipped for Takeaway & Delivery)
   const checkActiveOrder = useCallback(async () => {
-    if (usesTakeawayPayment || !tableId || viewModeRef.current === 'signup' || viewModeRef.current === 'login') return;
+    if (isTakeaway || isDelivery || !tableId || viewModeRef.current === 'signup' || viewModeRef.current === 'login') return;
     if (qrExpiredRef.current) return;
     if (isCheckingOrderRef.current) return;
     isCheckingOrderRef.current = true;
@@ -1163,6 +1166,7 @@ function SmartOrderingApp() {
             prev.id === data.order.id &&
             prev.order_status === data.order.order_status &&
             prev.payment_status === data.order.payment_status &&
+            prev.payment_method === data.order.payment_method &&
             prev.items?.length === data.order.items?.length
           ) {
             return prev;
@@ -1174,18 +1178,22 @@ function SmartOrderingApp() {
         const storedCustomer = localStorage.getItem('smart_ordering_customer');
         const sessionGuest = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('smart_ordering_guest') === 'true';
         if (storedCustomer || (sessionGuest && guestLoginEnabledRef.current)) {
-          setViewMode((current) => (current === 'landing' || current === 'menu_continue' || current === 'menu' || current === 'account' || current === 'qr_expired' ? current : 'current_order'));
+          setViewMode((current) => (current === 'landing' || current === 'menu_continue' || current === 'menu' || current === 'cart' || current === 'account' || current === 'orders' || current === 'qr_expired' ? current : 'current_order'));
         } else {
           setViewMode((current) => (current === 'landing' || current === 'qr_expired' ? current : 'table_occupied'));
         }
       } else {
         // Table has no active order
         setActiveOrder(null);
-        if (tableInfoRef.current && tableInfoRef.current.status === 'Reserved') {
+        const latestTableStatus = data?.table_status || tableInfoRef.current?.status;
+        if (latestTableStatus === 'Completed' && isStaticQr) {
+          setTableInfo((prev) => (prev ? { ...prev, status: 'Completed' } : prev));
+          setViewMode((current) => (current === 'takeaway_success' || current === 'qr_expired' ? current : 'table_paid'));
+        } else if (latestTableStatus === 'Reserved') {
           setViewMode((current) => (current === 'landing' || current === 'qr_expired' ? current : 'table_reserved'));
         } else {
           setViewMode((current) => (
-            current === 'menu' || current === 'menu_continue' || current === 'cart' || current === 'account' || current === 'qr_expired'
+            current === 'menu' || current === 'menu_continue' || current === 'cart' || current === 'account' || current === 'orders' || current === 'takeaway_success' || current === 'qr_expired'
               ? current
               : 'landing'
           ));
@@ -1196,24 +1204,24 @@ function SmartOrderingApp() {
     } finally {
       isCheckingOrderRef.current = false;
     }
-  }, [tableId, usesTakeawayPayment, businessId, locationId, qrToken, validateDynamicQrSession]);
+  }, [tableId, isTakeaway, isDelivery, isStaticQr, businessId, locationId, qrToken, validateDynamicQrSession]);
 
 useEffect(() => {
   checkActiveOrder();
 }, [checkActiveOrder]);
 
-// Passive 30 s fallback poll — primary updates arrive via Socket.IO (skipped for Food Delivery)
+// Passive 30 s fallback poll — primary updates arrive via Socket.IO (skipped for Food Delivery & Takeaway)
 useEffect(() => {
-  if (isDelivery || usesTakeawayPayment || !tableId) return;
+  if (isDelivery || isTakeaway || !tableId) return;
   const interval = setInterval(() => {
     checkActiveOrder();
   }, 30000);
   return () => clearInterval(interval);
-}, [isDelivery, tableId, usesTakeawayPayment, checkActiveOrder]);
+}, [isDelivery, isTakeaway, tableId, checkActiveOrder]);
 
 // Real-time Socket.IO — NEVER active for Food Delivery (rest/polling only) or when disabled
 useEffect(() => {
-  if (isDelivery || usesTakeawayPayment || !tableId || !settings.enable_delivery_module) {
+  if (isDelivery || isTakeaway || !tableId || !settings.enable_delivery_module) {
     // Module is OFF: disconnect any leftover socket and skip.
     disconnectTableSocket();
     return;
@@ -1237,9 +1245,12 @@ useEffect(() => {
     if (updatedTableId != null && String(updatedTableId) === String(tableId)) {
       setTableInfo((prev) => ({ ...prev, ...updatedTable }));
       if (updatedTable.status === 'Reserved') {
-        setViewMode('table_reserved');
+        setViewMode((current) => (isStaticQr && activeOrder ? current : 'table_reserved'));
+      } else if (updatedTable.status === 'Completed' && isStaticQr) {
+        setActiveOrder(null);
+        setViewMode((current) => (current === 'takeaway_success' ? current : 'table_paid'));
       } else if (updatedTable.status === 'Available') {
-        setViewMode((current) => (current === 'table_reserved' ? 'landing' : current));
+        setViewMode((current) => (current === 'table_reserved' || current === 'table_paid' ? 'landing' : current));
       }
     }
   };
@@ -1273,7 +1284,7 @@ useEffect(() => {
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     disconnectTableSocket();
   };
-}, [isDelivery, tableId, usesTakeawayPayment, settings.enable_delivery_module, checkActiveOrder, businessId, locationId]);
+}, [isDelivery, isTakeaway, isStaticQr, activeOrder, tableId, settings.enable_delivery_module, checkActiveOrder, businessId, locationId]);
 
 // Payment Methods (always synced exclusively from Admin Panel Smart Ordering config)
 const loadPaymentMethods = useCallback(async () => {
@@ -1826,13 +1837,30 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
     return;
   }
 
+  const isPayAtCounterChoice = (val) => {
+    const v = String(val || '').trim().toLowerCase();
+    return v === 'pay at counter' || v === 'pay_at_counter';
+  };
+  const isCashChoice = (pm) => {
+    const code = String(pm?.code || '').trim().toLowerCase();
+    const name = String(pm?.name || '').trim().toLowerCase();
+    return code === 'cash' || name === 'cash' || name === 'pay at counter';
+  };
+  const lockedPayAtCounter = Boolean(
+    isStaticQr && activeOrder && isPayAtCounterChoice(activeOrder.payment_method)
+  );
   const selectableMethods = activeGuestSession
     ? paymentMethods.filter((pm) => {
         const txt = `${pm?.code || ''} ${pm?.name || ''}`.toLowerCase();
         return !/customer.?credits?|customer.?points?/.test(txt) && !/^(credits?|points?)$/i.test(String(pm?.code || pm?.name || '').trim());
       })
     : paymentMethods;
-  const validPayment = selectableMethods.find((m) => m.name === effectivePayment);
+  const hasCashInSelectable = selectableMethods.some((m) => isCashChoice(m));
+  const validPayment = lockedPayAtCounter
+    ? { name: 'Pay at Counter', code: 'cash' }
+    : (usesTakeawayPayment && isPayAtCounterChoice(effectivePayment) && hasCashInSelectable)
+      ? { name: 'Pay at Counter', code: 'cash' }
+      : selectableMethods.find((m) => m.name === effectivePayment);
   if (usesTakeawayPayment && !validPayment) {
     setOrderError(
       selectableMethods.length === 0
@@ -1853,7 +1881,7 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
     const orderItemsPayload = cart.map((item) => buildOrderItemPayload(item));
     const trackedItems = buildTrackedValidationPayload(cart, products);
 
-    // ── Takeaway & Static QR Flow: POS Quick Sale Completion ──
+    // ── Takeaway & Static QR Flow ──
     if (usesTakeawayPayment) {
       if (trackedItems.length > 0) {
         const check = await validateStocksApi({
@@ -1868,11 +1896,75 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
         }
       }
 
-      const chosenPayment = validPayment ? validPayment.name : (effectivePayment || 'Card');
+      const rawChosen = validPayment ? validPayment.name : (effectivePayment || 'Card');
+      const isPayAtCounter = lockedPayAtCounter || isPayAtCounterChoice(rawChosen) || isCashChoice(validPayment);
+      const chosenPayment = isPayAtCounter ? 'Pay at Counter' : rawChosen;
+
+      // Static QR with an existing active Pay at Counter order appends directly to the same order.
+      if (isStaticQr && activeOrder) {
+        const effectiveOrderLoc = locationId || tableInfo?.location_id || null;
+        const appendPayload = {
+          business_id: businessId || tableInfo?.business_id || null,
+          ...(effectiveOrderLoc ? { location_id: Number(effectiveOrderLoc) } : {}),
+          table_id: tableId,
+          table_name: tableInfo?.table_name || `Table ${tableId}`,
+          floor_id: tableInfo?.floor_id || null,
+          floor_name: tableInfo?.floor_name || 'Ground Floor',
+          is_static_qr: true,
+          is_guest: activeGuestSession,
+          customer_id: activeGuestSession ? null : (customer?.id || null),
+          customer_name: activeGuestSession ? null : (customer?.name || null),
+          customer_phone: activeGuestSession ? null : (customer?.phone || null),
+          payment_method: 'Pay at Counter',
+          items: orderItemsPayload,
+          subtotal: cartSubtotal,
+          tax_percentage: cartEffectiveTaxPercentage,
+          tax_group_id: cartTaxGroupId,
+          tax_amount: cartTaxAmt,
+          product_based_tax_enabled: productBasedTaxEnabled,
+          original_amount: cartOriginalAmt,
+          round_off_amount: cartRoundOffAmt,
+          round_off_type: cartRoundOffType,
+          payable_amount: cartPayableAmt,
+          grand_total: cartGrandTotal,
+          order_type: 'DineIn',
+          order_status: activeOrder.order_status || 'Pending',
+        };
+
+        const appendData = await submitTableOrder(tableId, appendPayload, activeGuestSession ? '' : token);
+        if (appendData.success && appendData.order) {
+          setCart([]);
+          loadProducts(1, selectedCategory, false);
+          setActiveOrder(appendData.order);
+          setViewMode('current_order');
+        } else if (appendData?.code === 'TABLE_AWAITING_CLEANING') {
+          setActiveOrder(null);
+          setTableInfo((prev) => (prev ? { ...prev, status: 'Completed' } : prev));
+          setOrderError(appendData.message || 'This table is already paid and awaiting cleaning.');
+          setViewMode('table_paid');
+        } else if (isOutOfStockResponse(appendData)) {
+          setOrderError(formatOutOfStockError(appendData));
+          loadProducts(1, selectedCategory, false);
+        } else {
+          setOrderError(appendData?.message || 'Failed to add items to table order.');
+        }
+        return;
+      }
+
+      const effectiveOrderLoc = isStaticQr ? (locationId || tableInfo?.location_id || null) : (locationId || null);
       const takeawayPayload = {
-        business_id: businessId || null,
-        location_id: locationId ? Number(locationId) : null,
+        business_id: businessId || (isStaticQr ? (tableInfo?.business_id || null) : null),
+        location_id: effectiveOrderLoc ? Number(effectiveOrderLoc) : null,
         channel: 'Smart Ordering',
+        ...(isStaticQr
+          ? {
+              is_static_qr: true,
+              table_id: tableId,
+              table_name: tableInfo?.table_name || `Table ${tableId}`,
+              floor_id: tableInfo?.floor_id || null,
+              floor_name: tableInfo?.floor_name || 'Ground Floor',
+            }
+          : {}),
         is_guest: activeGuestSession,
         customer_id: activeGuestSession ? null : (customer?.id || null),
         customer_name: activeGuestSession ? null : (customer?.name || null),
@@ -1889,25 +1981,42 @@ const handlePlaceOrder = async (overridePaymentMethod) => {
         round_off_type: cartRoundOffType,
         payable_amount: cartPayableAmt,
         grand_total: cartGrandTotal,
-        order_type: 'QuickSale',
-        order_status: 'Completed',
-        payment_status: 'Paid',
+        order_type: isStaticQr ? 'DineIn' : 'QuickSale',
+        order_status: isPayAtCounter ? 'Pending' : 'Completed',
+        payment_status: isPayAtCounter ? 'Unpaid' : 'Paid',
       };
 
       const data = await submitTakeawayOrder(takeawayPayload, activeGuestSession ? '' : token);
 
       if (data.success && data.order) {
+        setCart([]);
+        loadProducts(1, selectedCategory, false);
+        if (isStaticQr && isPayAtCounter) {
+          setActiveOrder(data.order);
+          setTableInfo((prev) => (prev ? { ...prev, status: 'Reserved' } : prev));
+          setViewMode('current_order');
+          return;
+        }
+        if (isStaticQr && !isPayAtCounter) {
+          setTableInfo((prev) => (prev ? { ...prev, status: 'Completed' } : prev));
+        }
         const completedOrderPayload = {
           ...data.order,
           is_takeaway: Boolean(isTakeaway),
         };
-        setCart([]);
-        loadProducts(1, selectedCategory, false);
         setCompletedTakeawayOrder(completedOrderPayload);
         try {
           sessionStorage.setItem(`smart_ordering_takeaway_order_${scopedSuffix}`, JSON.stringify(completedOrderPayload));
         } catch { }
         setViewMode('takeaway_success');
+      } else if (data?.code === 'TABLE_AWAITING_CLEANING') {
+        setActiveOrder(null);
+        setTableInfo((prev) => (prev ? { ...prev, status: 'Completed' } : prev));
+        setOrderError(data.message || 'This table is already paid and awaiting cleaning.');
+        setViewMode('table_paid');
+      } else if (data?.code === 'ORDER_ALREADY_ACTIVE') {
+        checkActiveOrder();
+        setOrderError(data.message || 'This table already has an active Pay at Counter order.');
       } else {
         if (isOutOfStockResponse(data)) {
           setOrderError(formatOutOfStockError(data));
@@ -2336,6 +2445,11 @@ return (
       <TableReservedView tableNameDisplay={tableNameDisplay} />
     )}
 
+    {/* State 0c: Table is Paid (Red — awaiting staff Close Table) */}
+    {viewMode === 'table_paid' && !isTakeaway && !isDelivery && !activeOrder && (
+      <TableReservedView tableNameDisplay={tableNameDisplay} variant="paid" />
+    )}
+
     {/* State 1: Table Occupied */}
     {viewMode === 'table_occupied' && !isTakeaway && !isDelivery && !customer && (
       <TableOccupiedView
@@ -2395,12 +2509,13 @@ return (
         locationId={locationId}
         isTakeaway={isTakeaway}
         isDelivery={isDelivery}
+        isStaticQr={isStaticQr}
         deliveryFee={deliveryFee}
         deliveryAddress={deliveryAddress}
         onDeliveryAddressChange={setDeliveryAddress}
         useTakeawayPaymentFlow={usesTakeawayPayment}
         tableNameDisplay={tableNameDisplay}
-        activeOrder={isDelivery ? null : activeOrder}
+        activeOrder={isDelivery ? null : (isTakeaway ? null : activeOrder)}
         customer={customer}
         isGuest={!isDelivery && isGuest && !customer}
         guestLoginEnabled={guestLoginEnabled}
@@ -2490,7 +2605,7 @@ return (
           onOpenAuth={() => setShowAuthModal(true)}
           onBackToMenu={() => navigateTo('/menu')}
           onViewActiveOrder={(ord) => {
-            if (!usesTakeawayPayment && activeOrder && activeOrder.id === ord.id) {
+            if (!isDelivery && !isTakeaway && activeOrder && activeOrder.id === ord.id) {
               navigateTo('/order');
             } else {
               navigateTo('/menu');
@@ -2500,11 +2615,12 @@ return (
       )
     )}
 
-    {/* State 6: Takeaway Order Completed Success View */}
+    {/* State 6: Takeaway / Static QR Paid Order Success View */}
     {viewMode === 'takeaway_success' && completedTakeawayOrder && (
       <TakeawayOrderSuccessView
         order={completedTakeawayOrder}
         isTakeaway={isTakeaway}
+        isTablePaidBlocked={isStaticQr && tableInfo?.status === 'Completed'}
         onStartNewOrder={() => {
           setCompletedTakeawayOrder(null);
           try {
@@ -2526,13 +2642,14 @@ return (
       effectiveViewMode !== 'table_available' &&
       effectiveViewMode !== 'no_table' &&
       effectiveViewMode !== 'table_reserved' &&
+      effectiveViewMode !== 'table_paid' &&
       effectiveViewMode !== 'qr_expired' &&
       effectiveViewMode !== 'signup' &&
       effectiveViewMode !== 'login' && (
         <BottomNav
           currentView={viewMode}
           cartItemCount={cartItemCount}
-          hasActiveOrder={!isDelivery && !usesTakeawayPayment && !!activeOrder}
+          hasActiveOrder={!isDelivery && !isTakeaway && !!activeOrder}
           isDelivery={isDelivery}
           onNavigateMenu={() => {
             navigateTo('/menu');
@@ -2540,7 +2657,7 @@ return (
           onNavigateCart={() => {
             if (cart.length > 0) {
               navigateTo('/cart');
-            } else if (!isDelivery && !usesTakeawayPayment && activeOrder) {
+            } else if (!isDelivery && !isTakeaway && activeOrder) {
               navigateTo('/order');
             } else {
               navigateTo('/cart');

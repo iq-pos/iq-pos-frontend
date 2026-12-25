@@ -174,6 +174,7 @@ export default function CartView({
   locationId = null,
   isTakeaway = false,
   isDelivery = false,
+  isStaticQr = false,
   deliveryFee = 0,
   deliveryAddress = '',
   onDeliveryAddressChange,
@@ -255,6 +256,29 @@ export default function CartView({
     };
   }, [businessId, locationId]);
 
+  const usesTakeawayPayment = isTakeaway || useTakeawayPaymentFlow;
+  const usesCheckoutModal = isDelivery || usesTakeawayPayment;
+
+  const isCashMethod = (pm) => {
+    const code = String(pm?.code || '').trim().toLowerCase();
+    const name = String(pm?.name || '').trim().toLowerCase();
+    return (
+      code === 'cash' ||
+      name === 'cash' ||
+      name === 'pay at counter' ||
+      name === 'cash on delivery'
+    );
+  };
+  const isPayAtCounterValue = (val) => {
+    const v = String(val || '').trim().toLowerCase();
+    return v === 'pay at counter' || v === 'pay_at_counter';
+  };
+  const lockedPayAtCounter = Boolean(
+    isStaticQr &&
+    activeOrder &&
+    isPayAtCounterValue(activeOrder.payment_method)
+  );
+
   // Guests and Food Delivery orders cannot redeem credits/points
   const baseMethods = (isDelivery || (isGuest && !customer))
     ? paymentMethods.filter((pm) => {
@@ -262,31 +286,66 @@ export default function CartView({
         return !/customer.?credits?|customer.?points?/.test(txt) && !/^(credits?|points?)$/i.test(String(pm?.code || pm?.name || '').trim());
       })
     : paymentMethods;
-  const availablePaymentMethods = isDelivery && baseMethods.length === 0
-    ? [{ id: 'cod-default', name: 'Cash on Delivery', code: 'cash' }]
-    : baseMethods;
 
-  // Popup state for Takeaway / Delivery checkout payment method selection
+  // Relabel Cash → "Cash on Delivery" (Delivery) / "Pay at Counter" (Takeaway & Static QR).
+  // Dynamic Table QR is untouched.
+  const relabeledMethods = baseMethods.map((pm) => {
+    if (!isCashMethod(pm)) return pm;
+    if (isDelivery) {
+      return { ...pm, displayName: 'Cash on Delivery', submitValue: pm.name };
+    }
+    if (usesTakeawayPayment) {
+      return { ...pm, displayName: 'Pay at Counter', submitValue: 'Pay at Counter' };
+    }
+    return { ...pm, displayName: pm.name, submitValue: pm.name };
+  });
+
+  // Static QR with an existing active Pay at Counter order locks payment strictly to Pay at Counter (greyed out).
+  const availablePaymentMethods = lockedPayAtCounter
+    ? [{
+        id: 'pay-at-counter-locked',
+        name: 'Pay at Counter',
+        displayName: 'Pay at Counter',
+        submitValue: 'Pay at Counter',
+        code: 'cash',
+        locked: true,
+      }]
+    : isDelivery && relabeledMethods.length === 0
+      ? [{ id: 'cod-default', name: 'Cash on Delivery', displayName: 'Cash on Delivery', submitValue: 'Cash on Delivery', code: 'cash' }]
+      : relabeledMethods;
+
+  // Popup state for Takeaway / Delivery / Static QR checkout payment method selection
   const [showPaymentModal, setShowPaymentModal] = useState(false);
-  const [selectedMethodInModal, setSelectedMethodInModal] = useState(selectedPaymentMethod || '');
+  const [selectedMethodInModal, setSelectedMethodInModal] = useState(
+    lockedPayAtCounter ? 'Pay at Counter' : (selectedPaymentMethod || '')
+  );
   const [deliveryAddrError, setDeliveryAddrError] = useState('');
 
   // Keep modal selection synced when selectedPaymentMethod or availablePaymentMethods change
   useEffect(() => {
-    const validCurrent = availablePaymentMethods.some((m) => m.name === selectedPaymentMethod);
+    if (lockedPayAtCounter) {
+      if (selectedMethodInModal !== 'Pay at Counter') {
+        setSelectedMethodInModal('Pay at Counter');
+      }
+      if (selectedPaymentMethod !== 'Pay at Counter') {
+        onSelectPaymentMethod?.('Pay at Counter');
+      }
+      return;
+    }
+    const matchesChoice = (m, value) => m.submitValue === value || m.name === value;
+    const validCurrent = availablePaymentMethods.find((m) => matchesChoice(m, selectedPaymentMethod));
     if (selectedPaymentMethod && validCurrent) {
-      setSelectedMethodInModal(selectedPaymentMethod);
+      setSelectedMethodInModal(validCurrent.submitValue || validCurrent.name);
     } else if (availablePaymentMethods.length > 0) {
-      const defaultMethod = availablePaymentMethods[0].name;
+      const defaultMethod = availablePaymentMethods[0].submitValue || availablePaymentMethods[0].name;
       setSelectedMethodInModal(defaultMethod);
       onSelectPaymentMethod?.(defaultMethod);
     } else {
       setSelectedMethodInModal('');
     }
-  }, [selectedPaymentMethod, availablePaymentMethods]);
+  }, [selectedPaymentMethod, availablePaymentMethods, lockedPayAtCounter]);
 
-  const usesTakeawayPayment = isTakeaway || useTakeawayPaymentFlow;
-  const usesCheckoutModal = isDelivery || usesTakeawayPayment;
+  const isSelectedPayAtCounter = usesTakeawayPayment && isPayAtCounterValue(selectedMethodInModal);
   const displayTotal = cartPayableAmt || cartGrandTotal;
 
   const handlePayButtonClick = () => {
@@ -313,13 +372,15 @@ export default function CartView({
   };
 
   const handleSelectInModal = (methodName) => {
+    if (lockedPayAtCounter) return;
     setSelectedMethodInModal(methodName);
     onSelectPaymentMethod?.(methodName);
   };
 
   const handleConfirmPayment = () => {
-    if (!selectedMethodInModal) return;
-    onPlaceOrder(selectedMethodInModal);
+    const effective = lockedPayAtCounter ? 'Pay at Counter' : selectedMethodInModal;
+    if (!effective) return;
+    onPlaceOrder(effective);
   };
 
   const renderPaymentIcon = (code = '') => {
@@ -1118,17 +1179,38 @@ export default function CartView({
             className="fixed-cart-action-btn animate-floating-bar"
             disabled={cart.length === 0 || isPlacingOrder || (usesCheckoutModal && availablePaymentMethods.length === 0)}
             onClick={handlePayButtonClick}
-            title={isDelivery ? 'Place Delivery Order' : usesTakeawayPayment ? 'Pay & Complete Order' : 'Place Table Order'}
+            title={
+              isDelivery
+                ? 'Place Delivery Order'
+                : isStaticQr
+                  ? (lockedPayAtCounter ? 'Add to Table' : 'Proceed to Checkout')
+                  : usesTakeawayPayment
+                    ? 'Pay & Complete Order'
+                    : 'Place Table Order'
+            }
           >
             {isPlacingOrder ? (
               <>
                 <span className="spinner"></span>
-                <span>{isDelivery ? 'Placing Delivery Order…' : usesTakeawayPayment ? 'Completing Payment…' : 'Sending Order to Kitchen…'}</span>
+                <span>
+                  {isDelivery
+                    ? 'Placing Delivery Order…'
+                    : isStaticQr
+                      ? (isSelectedPayAtCounter ? 'Adding to Table…' : 'Submitting Order…')
+                      : usesTakeawayPayment
+                        ? (isSelectedPayAtCounter ? 'Placing Order…' : 'Completing Payment…')
+                        : 'Sending Order to Kitchen…'}
+                </span>
               </>
             ) : isDelivery ? (
               <>
                 <HiOutlineShoppingBag size={20} />
                 <span>Place Order • ₹{displayTotal.toFixed(2)}</span>
+              </>
+            ) : isStaticQr ? (
+              <>
+                <HiOutlineCreditCard size={20} />
+                <span>{lockedPayAtCounter ? 'Add to Table' : 'Proceed to Payment'} • ₹{displayTotal.toFixed(2)}</span>
               </>
             ) : usesTakeawayPayment ? (
               <>
@@ -1180,7 +1262,9 @@ export default function CartView({
                     ? 'Food Delivery • Choose how you would like to pay'
                     : isTakeaway
                       ? 'Takeaway Order · Self Pickup'
-                      : `${tableNameDisplay || 'Table Order'} · Instant Payment`}
+                      : isStaticQr
+                        ? `${tableNameDisplay || 'Table Order'} · ${lockedPayAtCounter ? 'Adding to Active Order' : 'Pay at Counter or Pay Now'}`
+                        : `${tableNameDisplay || 'Table Order'} · Instant Payment`}
                 </span>
               </div>
               <button
@@ -1255,23 +1339,36 @@ export default function CartView({
                     }}
                   >
                     {availablePaymentMethods.map((pm) => {
-                      const isSelected = selectedMethodInModal === pm.name;
+                      const submitVal = pm.submitValue || pm.name;
+                      const labelText = pm.displayName || pm.name;
+                      const isLocked = Boolean(pm.locked || lockedPayAtCounter);
+                      const isSelected = isLocked || selectedMethodInModal === submitVal || selectedMethodInModal === pm.name;
                       return (
                         <div
-                          key={pm.id || pm.name}
+                          key={pm.id || submitVal}
                           className={`payment-method-chip ${isSelected ? 'selected' : ''}`}
-                          onClick={() => !isPlacingOrder && handleSelectInModal(pm.name)}
+                          onClick={() => !isPlacingOrder && !isLocked && handleSelectInModal(submitVal)}
+                          aria-disabled={isLocked}
                           style={{
                             padding: '14px 12px',
-                            cursor: isPlacingOrder ? 'not-allowed' : 'pointer',
+                            cursor: (isPlacingOrder || isLocked) ? 'not-allowed' : 'pointer',
                             borderRadius: '12px',
-                            border: isSelected ? '2px solid #10b981' : '1.5px solid #e2e8f0',
-                            background: isSelected ? '#ecfdf5' : '#ffffff',
+                            border: isLocked
+                              ? '1.5px solid #cbd5e1'
+                              : isSelected
+                                ? '2px solid #10b981'
+                                : '1.5px solid #e2e8f0',
+                            background: isLocked
+                              ? '#f1f5f9'
+                              : isSelected
+                                ? '#ecfdf5'
+                                : '#ffffff',
+                            opacity: isLocked ? 0.65 : 1,
                             display: 'flex',
                             flexDirection: 'column',
                             alignItems: 'center',
                             gap: '8px',
-                            boxShadow: isSelected ? '0 4px 12px rgba(16, 185, 129, 0.18)' : 'none',
+                            boxShadow: (!isLocked && isSelected) ? '0 4px 12px rgba(16, 185, 129, 0.18)' : 'none',
                             transition: 'all 0.15s ease',
                           }}
                         >
@@ -1280,17 +1377,33 @@ export default function CartView({
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
-                              color: isSelected ? '#059669' : '#64748b',
+                              color: isLocked ? '#64748b' : isSelected ? '#059669' : '#64748b',
                             }}
                           >
-                            {renderPaymentIcon(pm.code || pm.name)}
+                            {renderPaymentIcon(pm.code || labelText)}
                           </span>
-                          <span style={{ fontWeight: isSelected ? 800 : 700, fontSize: '13.5px', color: isSelected ? '#065f46' : '#1e293b' }}>
-                            {pm.name}
+                          <span style={{ fontWeight: isSelected ? 800 : 700, fontSize: '13.5px', color: isLocked ? '#64748b' : isSelected ? '#065f46' : '#1e293b', textAlign: 'center' }}>
+                            {labelText}
                           </span>
                         </div>
                       );
                     })}
+                  </div>
+                )}
+                {lockedPayAtCounter && (
+                  <div
+                    style={{
+                      marginTop: '10px',
+                      fontSize: '12.5px',
+                      color: '#64748b',
+                      background: '#f1f5f9',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '8px',
+                      padding: '8px 12px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    Payment method is locked to Pay at Counter for this active table order.
                   </div>
                 )}
               </div>
@@ -1369,10 +1482,18 @@ export default function CartView({
                 {isPlacingOrder ? (
                   <>
                     <span className="spinner" style={{ width: '16px', height: '16px', borderWidth: '2px' }}></span>
-                    <span>Processing Payment…</span>
+                    <span>{isSelectedPayAtCounter ? 'Submitting Order…' : 'Processing Payment…'}</span>
                   </>
                 ) : (
-                  <span>{isDelivery ? 'Place Order' : 'Confirm & Pay'} • ₹{displayTotal.toFixed(2)}</span>
+                  <span>
+                    {isDelivery
+                      ? 'Place Order'
+                      : isStaticQr && isSelectedPayAtCounter
+                        ? 'Add to Table'
+                        : isTakeaway && isSelectedPayAtCounter
+                          ? 'Place Order (Pay at Counter)'
+                          : 'Confirm & Pay'} • ₹{displayTotal.toFixed(2)}
+                  </span>
                 )}
               </button>
             </div>

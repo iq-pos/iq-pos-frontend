@@ -7,6 +7,7 @@ import { extractOrderItemDisplay } from '../utils/modifierSelection';
 export default function TakeawayOrderSuccessView({
   order,
   isTakeaway,
+  isTablePaidBlocked = false,
   onStartNewOrder,
 }) {
   if (!order) return null;
@@ -17,6 +18,9 @@ export default function TakeawayOrderSuccessView({
       : order.is_takeaway !== undefined
         ? Boolean(order.is_takeaway)
         : true;
+  const isPendingPayAtCounter =
+    String(order.order_status || '').toLowerCase() === 'pending' ||
+    String(order.payment_method || '').toLowerCase() === 'pay at counter';
 
   const items = order.items || [];
   const grandTotal = Number(order.grand_total || order.payable_amount || 0).toFixed(2);
@@ -52,19 +56,23 @@ export default function TakeawayOrderSuccessView({
             alignItems: 'center',
             gap: '6px',
             padding: '5px 14px',
-            background: '#ecfdf5',
-            color: '#065f46',
+            background: isPendingPayAtCounter ? '#fffbeb' : '#ecfdf5',
+            color: isPendingPayAtCounter ? '#92400e' : '#065f46',
             borderRadius: '999px',
             fontSize: '12.5px',
             fontWeight: 800,
             textTransform: 'uppercase',
             letterSpacing: '0.6px',
-            border: '1px solid #a7f3d0',
+            border: isPendingPayAtCounter ? '1px solid #fde68a' : '1px solid #a7f3d0',
             marginBottom: '10px',
           }}
         >
           <HiOutlineShoppingBag size={14} />
-          <span>Takeaway · Quick Sale Completed</span>
+          <span>
+            {isPendingPayAtCounter
+              ? `${isTakeawayOrder ? 'Takeaway' : 'Table Order'} · Pending (Pay at Counter)`
+              : `${isTakeawayOrder ? 'Takeaway' : 'Table Order'} · Paid & Completed`}
+          </span>
         </div>
 
         <h1
@@ -76,11 +84,15 @@ export default function TakeawayOrderSuccessView({
             marginBottom: '6px',
           }}
         >
-          Payment & Order Completed!
+          {isPendingPayAtCounter ? 'Order Placed — Pay at Counter' : 'Payment & Order Completed!'}
         </h1>
 
         <p style={{ fontSize: '14px', color: 'var(--text-muted)', marginBottom: '24px', lineHeight: 1.5 }}>
-          Your takeaway order has been confirmed, paid via Card, and sent directly to the kitchen counter.
+          {isPendingPayAtCounter
+            ? 'Your order is Pending. Please pay at the counter when ready.'
+            : isTablePaidBlocked
+              ? 'Payment is complete. Staff will clear this table before the next order.'
+              : 'Your order has been confirmed, paid, and sent directly to the kitchen counter.'}
         </p>
 
         {/* Highlight Order Number Box */}
@@ -110,7 +122,10 @@ export default function TakeawayOrderSuccessView({
           </div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginTop: '6px', fontSize: '13px', color: '#475569' }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
-              <HiOutlineCreditCard size={15} color="#059669" /> Paid via {order.payment_method || 'Card'}
+              <HiOutlineCreditCard size={15} color={isPendingPayAtCounter ? '#b45309' : '#059669'} />{' '}
+              {isPendingPayAtCounter
+                ? 'Pay at Counter (Pending)'
+                : `Paid via ${order.payment_method || 'Card'}`}
             </span>
             <span>•</span>
             <span>{order.created_at ? new Date(order.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now'}</span>
@@ -218,7 +233,7 @@ export default function TakeawayOrderSuccessView({
             </div>
           )}
           <div className="order-total-row grand">
-            <span>Total Paid (Card)</span>
+            <span>{isPendingPayAtCounter ? 'Total Due (Pay at Counter)' : `Total Paid (${order.payment_method || 'Card'})`}</span>
             <span>₹{grandTotal}</span>
           </div>
         </div>
@@ -237,24 +252,32 @@ export default function TakeawayOrderSuccessView({
             textAlign: 'center',
           }}
         >
-          🔔 <strong>Kitchen Notification:</strong> Your food is being prepared at the counter. Please keep this screen open or quote <strong>{order.order_number || `ORD-${order.id}`}</strong> when collecting.
+          {isPendingPayAtCounter ? (
+            <>🔔 <strong>Pending Payment:</strong> Quote <strong>{order.order_number || `ORD-${order.id}`}</strong> and pay at the counter.</>
+          ) : isTablePaidBlocked ? (
+            <>🧹 <strong>Table Paid:</strong> Payment is complete. Staff will clear this table before the next order.</>
+          ) : (
+            <>🔔 <strong>Kitchen Notification:</strong> Your food is being prepared at the counter. Please keep this screen open or quote <strong>{order.order_number || `ORD-${order.id}`}</strong> when collecting.</>
+          )}
         </div>
 
         {/* Actions */}
-        <button
-          className="submit-btn"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '8px',
-            margin: '0 auto',
-          }}
-          onClick={onStartNewOrder}
-        >
-          <MdRestaurantMenu size={20} />
-          <span>{isTakeawayOrder ? 'Start Another Takeaway Order' : 'Start Another Dine-In Order'}</span>
-        </button>
+        {!isTablePaidBlocked && (
+          <button
+            className="submit-btn"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              margin: '0 auto',
+            }}
+            onClick={onStartNewOrder}
+          >
+            <MdRestaurantMenu size={20} />
+            <span>{isTakeawayOrder ? 'Start Another Takeaway Order' : 'Start Another Dine-In Order'}</span>
+          </button>
+        )}
       </div>
     </div>
   );
