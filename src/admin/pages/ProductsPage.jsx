@@ -522,7 +522,12 @@ function masterFieldsSnapshot(payload = {}) {
   });
 }
 
+const MAX_PRODUCT_IMAGE_BYTES = 1 * 1024 * 1024; // 1 MB limit
+
 async function uploadProductImageFile(file) {
+  if (file.size > MAX_PRODUCT_IMAGE_BYTES) {
+    throw new Error('Image must be 1 MB or smaller. Please select a smaller file.');
+  }
   const fd = new FormData();
   fd.append('image', file);
   const token = AdminSession.token();
@@ -720,8 +725,13 @@ export default function ProductsPage({ onNavigate }) {
     setEditLocSelectorProduct(p);
   };
 
-  const handleSingleImagePick = async (file) => {
+  const handleSingleImagePick = async (file, inputEl) => {
     if (!file) return;
+    if (file.size > MAX_PRODUCT_IMAGE_BYTES) {
+      if (inputEl) inputEl.value = '';
+      toast('Image must be 1 MB or smaller. Please select a smaller file.', 'error');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (ev) => setLocalPreview(String(ev.target?.result || ''));
     reader.readAsDataURL(file);
@@ -1915,13 +1925,16 @@ export default function ProductsPage({ onNavigate }) {
           <div className="adm-modal-section" style={{ marginBottom: draft.product_type === 'normal' ? 0 : 16 }}>
             <div className="adm-modal-section-title">
               <FiImage /> Product Image
+              <span style={{ fontSize: 11.5, fontWeight: 500, color: '#6b7280', marginLeft: 8 }}>
+                (Max 1 MB)
+              </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <input
                 type="file"
                 accept="image/*"
                 style={{ maxWidth: '100%' }}
-                onChange={(e) => handleSingleImagePick(e.target.files?.[0])}
+                onChange={(e) => handleSingleImagePick(e.target.files?.[0], e.target)}
               />
               {activePreviewImg ? (
                 <img
