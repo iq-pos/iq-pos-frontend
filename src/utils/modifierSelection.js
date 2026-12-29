@@ -153,10 +153,13 @@ export function buildCartSignature({
   modifierEntries = [],
   comboSelections = [],
   legacyModifiers = [],
+  notes = null,
 }) {
   const priceStr = round2(unitPrice).toFixed(2);
   const pid = product?.id ?? product?.product_id;
   const varPrefix = variationId ? `V${variationId}|` : '';
+  const cleanNote = notes != null ? String(notes).replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim() : '';
+  const noteSuffix = cleanNote ? `|N:${cleanNote}` : '';
 
   if (Array.isArray(comboSelections) && comboSelections.length > 0) {
     const parts = comboSelections.map((ci, idx) => {
@@ -169,7 +172,7 @@ export function buildCartSignature({
         .sort();
       return `C${idx}:${ciPid}[${modParts.join(',')}]`;
     });
-    return `${pid}|${varPrefix}${parts.join(';')}|${priceStr}`;
+    return `${pid}|${varPrefix}${parts.join(';')}|${priceStr}${noteSuffix}`;
   }
 
   if (Array.isArray(modifierEntries) && modifierEntries.length > 0) {
@@ -179,7 +182,7 @@ export function buildCartSignature({
           `${m.modifier_set_id ?? 0}:${m.modifier_id ?? 0}:${m.modifier_name}x${m.quantity}@${round2(m.unit_price).toFixed(2)}`
       )
       .sort();
-    return `${pid}|${varPrefix}M[${modParts.join(',')}]|${priceStr}`;
+    return `${pid}|${varPrefix}M[${modParts.join(',')}]|${priceStr}${noteSuffix}`;
   }
 
   const legacyNames = (legacyModifiers || [])
@@ -187,15 +190,15 @@ export function buildCartSignature({
     .filter(Boolean)
     .sort();
   if (legacyNames.length > 0) {
-    return `${pid}|${varPrefix}${legacyNames.join(',')}|${priceStr}`;
+    return `${pid}|${varPrefix}${legacyNames.join(',')}|${priceStr}${noteSuffix}`;
   }
 
   if (variationId) {
-    return `${pid}__var_${variationId}`;
+    return `${pid}__var_${variationId}${noteSuffix}`;
   }
 
   const suffix = product?.product_type === 'combo' ? 'combo' : 'item';
-  return `${pid}__${suffix}`;
+  return `${pid}__${suffix}${noteSuffix}`;
 }
 
 /**
@@ -337,6 +340,9 @@ export function buildOrderItemPayload(cartItem) {
     quantity: cartItem.quantity,
     price: round2(cartItem.unitPrice),
     total: round2(cartItem.total),
+    ...(cartItem.notes != null && String(cartItem.notes).trim() !== ''
+      ? { notes: String(cartItem.notes).trim() }
+      : {}),
     ...(modifiersPayload ? { modifiers: modifiersPayload } : {}),
     ...(isCombo && comboSelections.length > 0
       ? {

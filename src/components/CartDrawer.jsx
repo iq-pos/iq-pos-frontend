@@ -9,6 +9,7 @@ import {
 } from 'react-icons/hi2';
 import { FaTrashCan, FaMinus, FaPlus } from 'react-icons/fa6';
 import OrderCustomizationLines from './OrderCustomizationLines';
+import { ItemNoteChip, ItemNoteIconButton, normalizeItemNote } from './ItemNoteModal';
 import { formatProductItemTaxLabel } from '../utils/pricing';
 
 export default function CartDrawer({
@@ -135,8 +136,11 @@ export default function CartDrawer({
                   >
                     {/* Left Side: Product Name, Modifiers/Combos & Unit Price */}
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div className="order-item-name" style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', lineHeight: 1.3 }}>
-                        {item.product_name}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <div className="order-item-name" style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', lineHeight: 1.3 }}>
+                          {item.product_name}
+                        </div>
+                        <ItemNoteIconButton note={item.notes} onClick={() => {}} />
                       </div>
                       {item.variation_label ? (
                         <div style={{ marginTop: '3px' }}>
@@ -157,6 +161,9 @@ export default function CartDrawer({
                         </div>
                       ) : null}
                       <OrderCustomizationLines item={item} />
+                      {normalizeItemNote(item.notes) ? (
+                        <ItemNoteChip note={item.notes} compact />
+                      ) : null}
                       <div style={{ fontSize: '13px', fontWeight: 600, color: '#059669', marginTop: '3px' }}>
                         ₹{item.unitPrice.toFixed(2)} each
                       </div>

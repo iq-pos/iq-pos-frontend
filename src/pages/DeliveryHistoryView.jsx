@@ -12,6 +12,7 @@ import {
 } from 'react-icons/hi2';
 import { fetchMyDeliveryOrders } from '../api/api';
 import { resetPageScroll } from '../utils/scroll';
+import { ItemNoteChip, normalizeItemNote } from '../components/ItemNoteModal';
 
 const TRACK_STAGES = [
   { key: 'Pending', title: 'Order Placed', subtitle: 'Customer placed order' },
@@ -395,19 +396,27 @@ export default function DeliveryHistoryView({
                     <div
                       key={`${ord.id}-it-${idx}`}
                       style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        gap: '10px',
-                        fontSize: '13px',
                         padding: '4px 0',
                         color: '#1e293b',
                       }}
                     >
-                      <span>
-                        <strong>{it.quantity}×</strong> {it.product_name}
-                        {it.variation_label ? ` (${it.variation_label})` : ''}
-                      </span>
-                      <span style={{ fontWeight: 700 }}>₹{Number(it.total || 0).toFixed(2)}</span>
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          fontSize: '13px',
+                        }}
+                      >
+                        <span>
+                          <strong>{it.quantity}×</strong> {it.product_name}
+                          {it.variation_label ? ` (${it.variation_label})` : ''}
+                        </span>
+                        <span style={{ fontWeight: 700 }}>₹{Number(it.total || 0).toFixed(2)}</span>
+                      </div>
+                      {normalizeItemNote(it.notes) && (
+                        <ItemNoteChip note={it.notes} compact />
+                      )}
                     </div>
                   ))}
 
