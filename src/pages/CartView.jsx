@@ -15,6 +15,13 @@ import {
 } from 'react-icons/hi2';
 import { FaTrashCan, FaMinus, FaPlus } from 'react-icons/fa6';
 import OrderCustomizationLines from '../components/OrderCustomizationLines';
+import {
+  ItemNoteChip,
+  ItemNoteIconButton,
+  ItemNoteEditorModal,
+  ItemNoteViewModal,
+  normalizeItemNote,
+} from '../components/ItemNoteModal';
 import { hasProductCustomizations } from '../utils/modifierSelection';
 import { formatProductItemTaxLabel } from '../utils/pricing';
 
@@ -204,6 +211,7 @@ export default function CartView({
   selectedPaymentMethod = '',
   onSelectPaymentMethod,
   onUpdateCartQty,
+  onUpdateItemNote = null,
   onPlaceOrder,
   isPlacingOrder = false,
   orderError = '',
@@ -227,6 +235,8 @@ export default function CartView({
   const [recProducts, setRecProducts] = useState(initialRecommendedProducts || []);
   const [recEnabled, setRecEnabled] = useState(initialRecommendedProductsEnabled || false);
   const [showTaxModal, setShowTaxModal] = useState(false);
+  const [editingNoteItem, setEditingNoteItem] = useState(null);
+  const [viewingNoteItem, setViewingNoteItem] = useState(null);
   const hasGroupTaxPopup = Boolean((taxGroupName || hasProductWiseTax) && Array.isArray(cartTaxBreakdown) && cartTaxBreakdown.length > 0);
 
   // Dedicated Cart-only API call for Recommended Products (Top 5 from last 3 days)
@@ -702,8 +712,31 @@ export default function CartView({
               >
                 {/* Left Side: Product Name, Modifiers/Combos & Unit Price */}
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', lineHeight: 1.3 }}>
-                    {item.product_name}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateItemNote && setEditingNoteItem(item)}
+                      title={normalizeItemNote(item.notes) ? 'Tap to edit item note' : 'Tap to add item note'}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        padding: 0,
+                        margin: 0,
+                        textAlign: 'left',
+                        fontSize: '15px',
+                        fontWeight: 700,
+                        color: '#0f172a',
+                        lineHeight: 1.3,
+                        cursor: onUpdateItemNote ? 'pointer' : 'default',
+                        fontFamily: 'inherit',
+                      }}
+                    >
+                      {item.product_name}
+                    </button>
+                    <ItemNoteIconButton
+                      note={item.notes}
+                      onClick={() => setViewingNoteItem(item)}
+                    />
                   </div>
                   {item.variation_label ? (
                     <div style={{ marginTop: '3px' }}>
@@ -724,6 +757,13 @@ export default function CartView({
                     </div>
                   ) : null}
                   <OrderCustomizationLines item={item} />
+                  {normalizeItemNote(item.notes) ? (
+                    <ItemNoteChip
+                      note={item.notes}
+                      compact
+                      onClick={() => setViewingNoteItem(item)}
+                    />
+                  ) : null}
                   <div style={{ fontSize: '13px', fontWeight: 600, color: '#059669', marginTop: '3px' }}>
                     ₹{item.unitPrice.toFixed(2)} each
                   </div>
@@ -1501,6 +1541,31 @@ export default function CartView({
         </div>,
         document.body
       )}
+
+      <ItemNoteEditorModal
+        isOpen={Boolean(editingNoteItem)}
+        productName={editingNoteItem?.product_name || ''}
+        initialNote={editingNoteItem?.notes || ''}
+        onCancel={() => setEditingNoteItem(null)}
+        onDone={(savedNote) => {
+          if (editingNoteItem && onUpdateItemNote) {
+            onUpdateItemNote(editingNoteItem.cartKey, savedNote);
+          }
+          setEditingNoteItem(null);
+        }}
+      />
+
+      <ItemNoteViewModal
+        isOpen={Boolean(viewingNoteItem)}
+        productName={viewingNoteItem?.product_name || ''}
+        note={viewingNoteItem?.notes || ''}
+        onClose={() => setViewingNoteItem(null)}
+        onEdit={() => {
+          const itemToEdit = viewingNoteItem;
+          setViewingNoteItem(null);
+          setEditingNoteItem(itemToEdit);
+        }}
+      />
     </div>
   );
 }

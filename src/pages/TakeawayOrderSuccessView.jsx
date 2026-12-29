@@ -2,6 +2,7 @@ import React from 'react';
 import { HiCheckCircle, HiOutlineShoppingBag, HiOutlineCreditCard } from 'react-icons/hi2';
 import { MdRestaurantMenu } from 'react-icons/md';
 import OrderCustomizationLines from '../components/OrderCustomizationLines';
+import { ItemNoteChip, normalizeItemNote } from '../components/ItemNoteModal';
 import { extractOrderItemDisplay } from '../utils/modifierSelection';
 
 export default function TakeawayOrderSuccessView({
@@ -187,6 +188,9 @@ export default function TakeawayOrderSuccessView({
                     {mainName}
                   </div>
                   <OrderCustomizationLines item={it} compact />
+                  {normalizeItemNote(it.notes) && (
+                    <ItemNoteChip note={it.notes} />
+                  )}
                   <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                     Qty: {it.quantity} × ₹{Number(it.price || 0).toFixed(2)}
                   </div>

@@ -1732,6 +1732,40 @@ function SmartOrderingApp() {
     });
   };
 
+  const handleUpdateCartItemNote = (cartKey, rawNote) => {
+    const cleanNote = rawNote != null ? String(rawNote).replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim() : '';
+    const nextNote = cleanNote.length > 0 ? cleanNote : null;
+    setCart((prev) => {
+      const idx = prev.findIndex((item) => item.cartKey === cartKey);
+      if (idx === -1) return prev;
+      const target = prev[idx];
+      const nextKey = buildCartSignature({
+        product: { id: target.product_id, product_type: target.product_type },
+        variationId: target.variation_id || null,
+        unitPrice: target.unitPrice,
+        modifierEntries: target.modifier_entries || [],
+        comboSelections: target.combo_selections || [],
+        legacyModifiers: target.modifiers || [],
+        notes: nextNote,
+      });
+      const dupIdx = prev.findIndex((item, i) => i !== idx && item.cartKey === nextKey);
+      if (dupIdx !== -1) {
+        const merged = [...prev];
+        const nextQty = merged[dupIdx].quantity + target.quantity;
+        merged[dupIdx] = {
+          ...merged[dupIdx],
+          quantity: nextQty,
+          total: round2(nextQty * merged[dupIdx].unitPrice),
+        };
+        merged.splice(idx, 1);
+        return merged;
+      }
+      const updated = [...prev];
+      updated[idx] = { ...target, cartKey: nextKey, notes: nextNote };
+      return updated;
+    });
+  };
+
   const getProductCartQty = (productId) => {
     return cart
       .filter((item) => item.product_id === productId)
@@ -2543,6 +2577,7 @@ function SmartOrderingApp() {
                 selectedPaymentMethod={selectedPaymentMethod}
                 onSelectPaymentMethod={setSelectedPaymentMethod}
                 onUpdateCartQty={handleUpdateCartQty}
+                onUpdateItemNote={handleUpdateCartItemNote}
                 onPlaceOrder={handlePlaceOrder}
                 isPlacingOrder={isPlacingOrder}
                 orderError={orderError}

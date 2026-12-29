@@ -19,6 +19,7 @@ import {
 } from 'react-icons/hi2';
 import { fetchCustomerOrders } from '../api/api';
 import OrderCustomizationLines from '../components/OrderCustomizationLines';
+import { ItemNoteChip, normalizeItemNote } from '../components/ItemNoteModal';
 import { extractOrderItemDisplay } from '../utils/modifierSelection';
 
 /**
@@ -507,6 +508,9 @@ export default function OrdersView({
                             <div style={{ minWidth: 0, flex: 1 }}>
                               <span className="order-item-product-name">{mainName}</span>
                               <OrderCustomizationLines item={item} compact />
+                              {normalizeItemNote(item.notes) && (
+                                <ItemNoteChip note={item.notes} compact />
+                              )}
                             </div>
                           </div>
                           <span className="order-item-price-val">

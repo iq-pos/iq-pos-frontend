@@ -1,5 +1,6 @@
 import React from 'react';
 import OrderCustomizationLines from '../components/OrderCustomizationLines';
+import { ItemNoteChip, normalizeItemNote } from '../components/ItemNoteModal';
 import { extractOrderItemDisplay } from '../utils/modifierSelection';
 
 export default function CurrentOrderView({
@@ -58,6 +59,9 @@ export default function CurrentOrderView({
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="order-item-name compact">{mainName}</div>
                     <OrderCustomizationLines item={item} compact />
+                    {normalizeItemNote(item.notes) && (
+                      <ItemNoteChip note={item.notes} compact />
+                    )}
                     {item.price && (
                       <div className="order-item-meta compact">₹{parseFloat(item.price).toFixed(2)} each</div>
                     )}
