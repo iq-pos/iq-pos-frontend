@@ -57,8 +57,8 @@
   --shadow-glow: 0 0 24px rgba(16, 185, 129, 0.28);
   
   /* Fonts */
-  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  --font-display: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+  --font-sans: 'Plus Jakarta Sans', 'Noto Sans Tamil', system-ui, -apple-system, sans-serif;
+  --font-display: 'Outfit', 'Plus Jakarta Sans', 'Noto Sans Tamil', sans-serif;
   
   /* Radii */
   --radius-sm: 8px;
