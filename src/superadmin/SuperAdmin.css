@@ -22,8 +22,8 @@
   --sa-success-bg: rgba(16, 185, 129, 0.15);
   --sa-radius: 12px;
   --sa-radius-sm: 8px;
-  --sa-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --sa-font-mono: 'JetBrains Mono', monospace;
+  --sa-font-sans: 'Inter', 'Noto Sans Tamil', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --sa-font-mono: 'JetBrains Mono', 'Noto Sans Tamil', monospace;
 
   font-family: var(--sa-font-sans);
   background-color: var(--sa-bg-main);
