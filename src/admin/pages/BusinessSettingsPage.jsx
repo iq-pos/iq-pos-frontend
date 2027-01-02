@@ -170,7 +170,17 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
   const [pendingTrainIntervalSeconds, setPendingTrainIntervalSeconds] = useState(30);
   const [pendingTrainIsCustom, setPendingTrainIsCustom] = useState(false);
   const [pendingTrainCustomMins, setPendingTrainCustomMins] = useState('1');
+  const [pendingTrainSpeed, setPendingTrainSpeed] = useState(50);
   const [savingPendingTrain, setSavingPendingTrain] = useState(false);
+
+  const getPendingTrainSpeedLabel = (speed) => {
+    const s = Number(speed) || 50;
+    if (s <= 15) return 'Extremely Slow';
+    if (s <= 35) return 'Slow';
+    if (s <= 65) return 'Normal';
+    if (s <= 85) return 'Fast';
+    return 'Very Fast';
+  };
 
   const formatPendingTrainInterval = (seconds) => {
     const sec = Number(seconds) || 30;
@@ -371,6 +381,14 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
         setPendingTrainCustomMins(
           isPresetInterval ? '1' : String(Math.min(60, Math.max(1, Math.round(safeTrainInterval / 60))))
         );
+        const rawTrainSpeed =
+          s.pending_emergency_train_speed !== undefined
+            ? s.pending_emergency_train_speed
+            : data.pending_emergency_train_speed;
+        const parsedTrainSpeed = parseInt(String(rawTrainSpeed ?? '').trim(), 10);
+        setPendingTrainSpeed(
+          Number.isFinite(parsedTrainSpeed) ? Math.max(1, Math.min(100, parsedTrainSpeed)) : 50
+        );
         applyPointsConfig(data.settings, data);
       }
     } catch {
@@ -421,15 +439,18 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
     }
 
     setSavingPendingTrain(true);
+    const speedToSave = Math.max(1, Math.min(100, parseInt(String(pendingTrainSpeed), 10) || 50));
     try {
       await AdminApi.post(`/api/settings${bizQuery}`, {
         business_id: businessId,
         settings: {
           pending_emergency_train_enabled: pendingTrainEnabled ? 'true' : 'false',
           pending_emergency_train_interval_seconds: String(intervalToSave),
+          pending_emergency_train_speed: String(speedToSave),
         },
       });
       setPendingTrainIntervalSeconds(intervalToSave);
+      setPendingTrainSpeed(speedToSave);
       const isPresetSaved = [15, 30, 60].includes(intervalToSave);
       setPendingTrainIsCustom(!isPresetSaved);
       if (!isPresetSaved) {
@@ -437,7 +458,7 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
       }
       toast(
         pendingTrainEnabled
-          ? `Pending Emergency Train saved — displays every ${formatPendingTrainInterval(intervalToSave)}.`
+          ? `Pending Emergency Train saved — displays every ${formatPendingTrainInterval(intervalToSave)} at speed ${speedToSave}%.`
           : 'Pending Emergency Train disabled and saved.',
         'success'
       );
@@ -1674,6 +1695,48 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
                     <span style={{ fontSize: 12, color: '#64748b' }}>minutes (range: 1–60)</span>
                   </div>
                 )}
+
+                <div
+                  style={{
+                    marginTop: 14,
+                    padding: 14,
+                    borderRadius: 10,
+                    background: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13.5, color: '#0f172a' }}>
+                      <FiZap style={{ color: '#15803d' }} />
+                      <span>Train Scroll Speed</span>
+                    </div>
+                    <span className="adm-badge adm-badge-green">
+                      {pendingTrainSpeed}% · {getPendingTrainSpeedLabel(pendingTrainSpeed)}
+                    </span>
+                  </div>
+                  <p style={{ margin: '6px 0 12px', fontSize: 12.5, color: '#64748b' }}>
+                    Adjust how fast the train scrolls across orders (1 = extremely slow, 100 = very fast). After finishing, it stays visible for 10 seconds and closes smoothly.
+                  </p>
+                  <input
+                    id="pending-train-speed-slider"
+                    type="range"
+                    min="1"
+                    max="100"
+                    step="1"
+                    value={pendingTrainSpeed}
+                    onChange={(e) => setPendingTrainSpeed(Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 50)))}
+                    style={{
+                      width: '100%',
+                      accentColor: '#16a34a',
+                      cursor: 'pointer',
+                    }}
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, fontWeight: 600, color: '#64748b', marginTop: 4 }}>
+                    <span>1 · Extremely Slow</span>
+                    <span>50 · Normal</span>
+                    <span>100 · Very Fast</span>
+                  </div>
+                </div>
 
                 <div
                   style={{
