@@ -4,6 +4,7 @@ import {
   FiAward,
   FiCheck,
   FiCheckCircle,
+  FiClock,
   FiCreditCard,
   FiDollarSign,
   FiEdit2,
@@ -100,7 +101,7 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
   const [activeTab, setActiveTab] = useState(() => {
     try {
       const p = new URLSearchParams(window.location.search).get('tab');
-      if (p === 'tax' || p === 'payments' || p === 'roundoff' || p === 'points' || p === 'commission') return p;
+      if (p === 'tax' || p === 'pending-train' || p === 'payments' || p === 'roundoff' || p === 'points' || p === 'commission') return p;
     } catch {
       // ignore
     }
@@ -158,6 +159,28 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
   });
   const [paymentFormErr, setPaymentFormErr] = useState('');
   const [savingPayment, setSavingPayment] = useState(false);
+
+  // Pending Emergency Train state
+  const PENDING_TRAIN_PRESETS = [
+    { seconds: 15, label: '15 Sec' },
+    { seconds: 30, label: '30 Sec' },
+    { seconds: 60, label: '1 Min' },
+  ];
+  const [pendingTrainEnabled, setPendingTrainEnabled] = useState(false);
+  const [pendingTrainIntervalSeconds, setPendingTrainIntervalSeconds] = useState(30);
+  const [pendingTrainIsCustom, setPendingTrainIsCustom] = useState(false);
+  const [pendingTrainCustomMins, setPendingTrainCustomMins] = useState('1');
+  const [savingPendingTrain, setSavingPendingTrain] = useState(false);
+
+  const formatPendingTrainInterval = (seconds) => {
+    const sec = Number(seconds) || 30;
+    if (sec < 60) return `${sec} seconds`;
+    if (sec % 60 === 0) {
+      const mins = sec / 60;
+      return mins === 1 ? '1 minute' : `${mins} minutes`;
+    }
+    return `${sec}s`;
+  };
 
   // Round-Off state
   const [roundoffEnabled, setRoundoffEnabled] = useState(true);
@@ -326,6 +349,28 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
         setRoundoffEnabled(enabled);
         setRoundoffType(s.round_off_type || 'Round Up');
         setRoundoffValue(s.round_off_value || '0.05');
+        const rawTrain =
+          s.pending_emergency_train_enabled !== undefined
+            ? s.pending_emergency_train_enabled
+            : data.pending_emergency_train_enabled;
+        setPendingTrainEnabled(
+          rawTrain === true || rawTrain === 1 || rawTrain === '1' || String(rawTrain || '').toLowerCase() === 'true'
+        );
+        const rawTrainInterval =
+          s.pending_emergency_train_interval_seconds !== undefined
+            ? s.pending_emergency_train_interval_seconds
+            : data.pending_emergency_train_interval_seconds;
+        const parsedTrainInterval = parseInt(String(rawTrainInterval ?? '').trim(), 10);
+        const safeTrainInterval =
+          Number.isFinite(parsedTrainInterval) && parsedTrainInterval >= 15
+            ? Math.min(3600, parsedTrainInterval)
+            : 30;
+        const isPresetInterval = [15, 30, 60].includes(safeTrainInterval);
+        setPendingTrainIntervalSeconds(safeTrainInterval);
+        setPendingTrainIsCustom(!isPresetInterval);
+        setPendingTrainCustomMins(
+          isPresetInterval ? '1' : String(Math.min(60, Math.max(1, Math.round(safeTrainInterval / 60))))
+        );
         applyPointsConfig(data.settings, data);
       }
     } catch {
@@ -357,6 +402,49 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
       window.history.replaceState({}, '', url.toString());
     } catch {
       // ignore
+    }
+  };
+
+  const handleSavePendingTrain = async () => {
+    let intervalToSave = pendingTrainIntervalSeconds;
+    if (pendingTrainEnabled) {
+      if (pendingTrainIsCustom) {
+        const parsedMins = parseInt(String(pendingTrainCustomMins).trim(), 10);
+        if (!Number.isFinite(parsedMins) || parsedMins < 1 || parsedMins > 60) {
+          toast('Enter a valid custom interval between 1 and 60 minutes.', 'error');
+          return;
+        }
+        intervalToSave = parsedMins * 60;
+      } else if (![15, 30, 60].includes(intervalToSave)) {
+        intervalToSave = 30;
+      }
+    }
+
+    setSavingPendingTrain(true);
+    try {
+      await AdminApi.post(`/api/settings${bizQuery}`, {
+        business_id: businessId,
+        settings: {
+          pending_emergency_train_enabled: pendingTrainEnabled ? 'true' : 'false',
+          pending_emergency_train_interval_seconds: String(intervalToSave),
+        },
+      });
+      setPendingTrainIntervalSeconds(intervalToSave);
+      const isPresetSaved = [15, 30, 60].includes(intervalToSave);
+      setPendingTrainIsCustom(!isPresetSaved);
+      if (!isPresetSaved) {
+        setPendingTrainCustomMins(String(Math.min(60, Math.max(1, Math.round(intervalToSave / 60)))));
+      }
+      toast(
+        pendingTrainEnabled
+          ? `Pending Emergency Train saved — displays every ${formatPendingTrainInterval(intervalToSave)}.`
+          : 'Pending Emergency Train disabled and saved.',
+        'success'
+      );
+    } catch (err) {
+      toast(err.message || 'Failed to save Pending Emergency Train setting.', 'error');
+    } finally {
+      setSavingPendingTrain(false);
     }
   };
 
@@ -987,6 +1075,14 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
         </button>
         <button
           type="button"
+          className={`bs-tab ${activeTab === 'pending-train' ? 'active' : ''}`}
+          onClick={() => handleSwitchTab('pending-train')}
+        >
+          <FiZap />
+          <span>Pending Emergency Train</span>
+        </button>
+        <button
+          type="button"
           className={`bs-tab ${activeTab === 'payments' ? 'active' : ''}`}
           onClick={() => handleSwitchTab('payments')}
         >
@@ -1402,6 +1498,217 @@ export default function BusinessSettingsPage({ businessId, onNavigate }) {
             </div>
           </section>
         </main>
+      )}
+
+      {/* TAB: PENDING EMERGENCY TRAIN */}
+      {activeTab === 'pending-train' && (
+        <section className="bs-card" style={{ maxWidth: 760 }}>
+          <div className="bs-card-header">
+            <div className="bs-card-title">
+              <div className="bs-section-icon">
+                <FiZap />
+              </div>
+              <div>
+                <h2>Pending Emergency Train</h2>
+                <p>Show a compact scrolling bar directly below the POS header for pending orders and active delivery orders.</p>
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ fontSize: 13, fontWeight: 700, color: '#475569' }}>
+                {pendingTrainEnabled ? 'Enabled' : 'Disabled'}
+              </span>
+              <label className="adm-switch">
+                <input
+                  type="checkbox"
+                  checked={pendingTrainEnabled}
+                  onChange={(e) => setPendingTrainEnabled(e.target.checked)}
+                />
+                <span className="adm-switch-slider" />
+              </label>
+            </div>
+          </div>
+          <div className="bs-gst-content">
+            <p className="bs-gst-desc">
+              When enabled, the IQ POS app polls pending <strong>Quick Sale</strong>, <strong>Smart Ordering</strong>, and non-completed <strong>Delivery</strong> orders every 5 minutes in the background and displays a scrolling order bar with a <strong>View</strong> count popup over the app.
+            </p>
+
+            {pendingTrainEnabled && (
+              <div
+                style={{
+                  marginTop: 16,
+                  padding: 16,
+                  borderRadius: 12,
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13.5, color: '#0f172a' }}>
+                    <FiClock style={{ color: '#15803d' }} />
+                    <span>Train Display Interval</span>
+                  </div>
+                  <span className="adm-badge adm-badge-green">
+                    Every {formatPendingTrainInterval(pendingTrainIntervalSeconds)}
+                  </span>
+                </div>
+                <p style={{ margin: '6px 0 14px', fontSize: 12.5, color: '#64748b' }}>
+                  Choose how often the scrolling train bar replays cached pending orders below the header (default: 30 Sec).
+                </p>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {PENDING_TRAIN_PRESETS.map((preset) => {
+                    const selected = !pendingTrainIsCustom && pendingTrainIntervalSeconds === preset.seconds;
+                    return (
+                      <button
+                        key={preset.seconds}
+                        type="button"
+                        onClick={() => {
+                          setPendingTrainIsCustom(false);
+                          setPendingTrainIntervalSeconds(preset.seconds);
+                        }}
+                        style={{
+                          padding: '8px 14px',
+                          borderRadius: 10,
+                          border: `1.5px solid ${selected ? '#16a34a' : '#cbd5e1'}`,
+                          background: selected ? '#16a34a' : '#ffffff',
+                          color: selected ? '#ffffff' : '#0f172a',
+                          fontWeight: 700,
+                          fontSize: 13,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingTrainIsCustom(true);
+                      const parsed = parseInt(String(pendingTrainCustomMins).trim(), 10);
+                      const nextMins =
+                        Number.isFinite(parsed) && parsed >= 1 && parsed <= 60
+                          ? parsed
+                          : Math.min(60, Math.max(1, Math.round(pendingTrainIntervalSeconds / 60)));
+                      setPendingTrainCustomMins(String(nextMins));
+                      setPendingTrainIntervalSeconds(nextMins * 60);
+                    }}
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: 10,
+                      border: `1.5px solid ${pendingTrainIsCustom ? '#16a34a' : '#cbd5e1'}`,
+                      background: pendingTrainIsCustom ? '#16a34a' : '#ffffff',
+                      color: pendingTrainIsCustom ? '#ffffff' : '#0f172a',
+                      fontWeight: 700,
+                      fontSize: 13,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Custom
+                  </button>
+                </div>
+
+                {pendingTrainIsCustom && (
+                  <div
+                    style={{
+                      marginTop: 14,
+                      padding: 12,
+                      borderRadius: 10,
+                      background: '#ffffff',
+                      border: '1px solid #e2e8f0',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <label htmlFor="pending-train-custom-mins" style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a' }}>
+                      Custom Interval
+                    </label>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="adm-btn adm-btn-secondary adm-btn-sm"
+                        style={{ minWidth: 34, padding: '6px 10px' }}
+                        onClick={() => {
+                          const cur = parseInt(String(pendingTrainCustomMins).trim(), 10) || 1;
+                          const next = Math.max(1, cur - 1);
+                          setPendingTrainCustomMins(String(next));
+                          setPendingTrainIntervalSeconds(next * 60);
+                        }}
+                      >
+                        −
+                      </button>
+                      <input
+                        id="pending-train-custom-mins"
+                        type="number"
+                        min="1"
+                        max="60"
+                        step="1"
+                        className="adm-input"
+                        style={{ width: 88, textAlign: 'center', fontWeight: 700 }}
+                        value={pendingTrainCustomMins}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setPendingTrainCustomMins(raw);
+                          const parsed = parseInt(raw.trim(), 10);
+                          if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 60) {
+                            setPendingTrainIntervalSeconds(parsed * 60);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="adm-btn adm-btn-secondary adm-btn-sm"
+                        style={{ minWidth: 34, padding: '6px 10px' }}
+                        onClick={() => {
+                          const cur = parseInt(String(pendingTrainCustomMins).trim(), 10) || 1;
+                          const next = Math.min(60, cur + 1);
+                          setPendingTrainCustomMins(String(next));
+                          setPendingTrainIntervalSeconds(next * 60);
+                        }}
+                      >
+                        +
+                      </button>
+                    </div>
+                    <span style={{ fontSize: 12, color: '#64748b' }}>minutes (range: 1–60)</span>
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    marginTop: 12,
+                    padding: '9px 12px',
+                    borderRadius: 8,
+                    background: '#fffbeb',
+                    border: '1px solid #fde68a',
+                    color: '#92400e',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <FiInfo style={{ flexShrink: 0 }} />
+                  <span>Background API refresh runs every 5 minutes while enabled.</span>
+                </div>
+              </div>
+            )}
+
+            <div style={{ marginTop: 18 }}>
+              <button
+                type="button"
+                className="adm-btn adm-btn-primary"
+                disabled={savingPendingTrain}
+                onClick={handleSavePendingTrain}
+              >
+                <FiSave />
+                <span>{savingPendingTrain ? 'Saving…' : 'Save Pending Emergency Train'}</span>
+              </button>
+            </div>
+          </div>
+        </section>
       )}
 
       {/* TAB 2: PAYMENT CONFIGURATION */}
